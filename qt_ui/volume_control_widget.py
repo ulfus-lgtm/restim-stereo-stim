@@ -232,6 +232,7 @@ class VolumeControlWidget(QtWidgets.QWidget, Ui_VolumeControlForm):
 
     def save_settings(self):
         settings.volume_inactivity_threshold.set(self.doubleSpinBox_inactivity_threshold.value())
+        settings.volume_inactivity_volume.set(self.doubleSpinBox_inactivity_volume.value())
         settings.volume_ramp_target.set(self.doubleSpinBox_ramp_target.value() / 100)
         settings.volume_inactivity_time.set(self.doubleSpinBox_inactivity_ramp_time.value())
         settings.volume_ramp_increment_rate.set(self.doubleSpinBox_ramp_rate.value())
@@ -240,5 +241,19 @@ class VolumeControlWidget(QtWidgets.QWidget, Ui_VolumeControlForm):
 
         settings.pulse_frequency_calibration_enable.set(self.checkBox_pulse_frequency_enable.isChecked())
         settings.burst_gap_enable.set(self.checkbox_burst_gap_enable.isChecked())
+
+    def load_settings(self):
+        # never let a volume ramp continue with newly loaded settings
+        self.checkBox_ramp_enabled.setChecked(False)
+
+        self.doubleSpinBox_inactivity_threshold.setValue(settings.volume_inactivity_threshold.get())
+        self.doubleSpinBox_inactivity_ramp_time.setValue(settings.volume_inactivity_time.get())
+        self.doubleSpinBox_inactivity_volume.setValue(settings.volume_inactivity_volume.get())
+        self.doubleSpinBox_ramp_rate.setValue(settings.volume_ramp_increment_rate.get())
+        self.doubleSpinBox_ramp_target.setValue(settings.volume_ramp_target.get() * 100)
+        self.doubleSpinBox_slow_start.setValue(settings.volume_slow_start_time.get())
+        self.tau_controller.set_user_value(settings.tau_us.get())
+        self.checkBox_pulse_frequency_enable.setChecked(settings.pulse_frequency_calibration_enable.get())
+        self.checkbox_burst_gap_enable.setChecked(settings.burst_gap_enable.get())
 
     burst_gap_enable_changed = Signal(bool)

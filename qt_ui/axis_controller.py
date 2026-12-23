@@ -12,6 +12,7 @@ class AxisController(QtCore.QObject):
         super(AxisController, self).__init__()
         self.control = control
         self.axis = None
+        self.user_axis = axis   # the axis holding the user's value, also while a funscript is linked
         self.reload_timer = QtCore.QTimer()
         self.reload_timer.setInterval(100)
         self.reload_timer.timeout.connect(self.reload_display_value)
@@ -77,6 +78,21 @@ class AxisController(QtCore.QObject):
                 self.tcode_update_connection = None
             self.tcode_update_connection = axis.notify_tcode_update.connect(self.tcode_update)
 
+    def set_user_value(self, value):
+        """
+        Set the value as if the user entered it. If a funscript is linked, the
+        value takes effect once the funscript is unlinked.
+        """
+        value = self.clamp(value)
+        if self.user_axis is not None:
+            self.user_axis.add(value)
+        if self.axis is None or not self.axis.is_funscript():
+            self.set_control_value(value)
+        self.last_user_entered_value = value
+
+    def clamp(self, value):
+        return min(max(value, self.control.minimum()), self.control.maximum())
+
     def set_control_value(self, value):
         self.control.setValue(value)
 
@@ -90,6 +106,9 @@ class PercentAxisController(AxisController):
     def __init__(self, control, axis: AbstractAxis = None):
         super(PercentAxisController, self).__init__(control, axis)
 
+    def clamp(self, value):
+        return super().clamp(value * 100) / 100
+
     def set_control_value(self, value):
         self.control.setValue(value * 100)
 
@@ -101,6 +120,9 @@ class GroupboxAxisController(AxisController):
     def __init__(self, control: QtWidgets.QGroupBox, axis: AbstractAxis = None):
         super(GroupboxAxisController, self).__init__(control, axis)
         # TODO: did not test if funscript/tcode control works, because it's not used anywhere yet
+
+    def clamp(self, value):
+        return bool(value)
 
     def set_control_value(self, value):
         self.control.setChecked(bool(value > 0.5))

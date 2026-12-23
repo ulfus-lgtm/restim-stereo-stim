@@ -234,3 +234,17 @@ class VibrationSettingsWidget(QtWidgets.QWidget):
         settings.vibration_2_left_right_bias.set(self.vib2_left_right_bias_controller.last_user_entered_value * 100)
         settings.vibration_2_random.set(self.vib2_random_controller.last_user_entered_value * 100)
 
+    def load_settings(self):
+        self.vib1_enabled_controller.set_user_value(settings.vibration_1_enabled.get())
+        self.vib1_freq_controller.set_user_value(settings.vibration_1_frequency.get())
+        self.vib1_strength_controller.set_user_value(settings.vibration_1_strength.get() / 100)
+        self.vib1_left_right_bias_controller.set_user_value(settings.vibration_1_left_right_bias.get() / 100)
+        self.vib1_high_low_bias_controller.set_user_value(settings.vibration_1_high_low_bias.get() / 100)
+        self.vib1_random_controller.set_user_value(settings.vibration_1_random.get() / 100)
+        self.vib2_enabled_controller.set_user_value(settings.vibration_2_enabled.get())
+        self.vib2_freq_controller.set_user_value(settings.vibration_2_frequency.get())
+        self.vib2_strength_controller.set_user_value(settings.vibration_2_strength.get() / 100)
+        self.vib2_left_right_bias_controller.set_user_value(settings.vibration_2_left_right_bias.get() / 100)
+        self.vib2_high_low_bias_controller.set_user_value(settings.vibration_2_high_low_bias.get() / 100)
+        self.vib2_random_controller.set_user_value(settings.vibration_2_random.get() / 100)
+        self.settings_changed()

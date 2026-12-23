@@ -221,3 +221,11 @@ class PulseSettingsWidget(QtWidgets.QWidget):
         settings.pulse_width.set(self.pulse_width_controller.last_user_entered_value)
         settings.pulse_interval_random.set(self.pulse_interval_random_controller.last_user_entered_value * 100)
         settings.pulse_rise_time.set(self.pulse_rise_time_controller.last_user_entered_value)
+
+    def load_settings(self):
+        self.carrier_controller.set_user_value(settings.pulse_carrier_frequency.get())
+        self.pulse_frequency_controller.set_user_value(settings.pulse_frequency.get())
+        self.pulse_width_controller.set_user_value(settings.pulse_width.get())
+        self.pulse_interval_random_controller.set_user_value(settings.pulse_interval_random.get() / 100)
+        self.pulse_rise_time_controller.set_user_value(settings.pulse_rise_time.get())
+        self.settings_changed()

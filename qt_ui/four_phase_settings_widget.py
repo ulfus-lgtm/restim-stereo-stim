@@ -102,3 +102,10 @@ class FourPhaseSettingsWidget(QtWidgets.QWidget, Ui_FourPhaseSettingsWidget):
         self.center_reduction.setValue(
             settings.fourphase_calibration_center_reduction.default_value * 100
         )
+
+    def load_settings(self):
+        self.a_controller.set_user_value(settings.fourphase_calibration_a.get())
+        self.b_controller.set_user_value(settings.fourphase_calibration_b.get())
+        self.c_controller.set_user_value(settings.fourphase_calibration_c.get())
+        self.d_controller.set_user_value(settings.fourphase_calibration_d.get())
+        self.center_reduction_controller.set_user_value(settings.fourphase_calibration_center_reduction.get())

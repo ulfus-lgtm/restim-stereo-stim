@@ -38,6 +38,7 @@ from device.focstim.proto_device import FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_
 from device.neostim.neostim_device import NeoStim
 from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
 from qt_ui.widgets.icon_with_connection_status import IconWithConnectionStatus
+from qt_ui.widgets.preset_widget import PresetWidget
 from stim_math.axis import create_temporal_axis
 
 
@@ -263,6 +264,9 @@ class Window(QMainWindow, Ui_MainWindow):
         self.connect_signals_slots_actionbar()
 
         self.refresh_device_type()
+
+        self.preset_widget = PresetWidget(self)
+        self.verticalLayout.insertWidget(self.verticalLayout.indexOf(self.groupBox_pattern) + 1, self.preset_widget)
 
         config = DeviceConfiguration.from_settings()
         if config.device_type == DeviceType.NONE:

@@ -41,3 +41,6 @@ class CarrierSettingsWidget(QtWidgets.QWidget):
 
     def save_settings(self):
         settings.mk312_carrier.set(self.carrier_controller.last_user_entered_value)
+
+    def load_settings(self):
+        self.carrier_controller.set_user_value(settings.mk312_carrier.get())

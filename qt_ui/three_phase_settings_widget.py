@@ -79,24 +79,7 @@ class ThreePhaseSettingsWidget(QtWidgets.QWidget, Ui_ThreePhaseSettingsWidget):
         )
 
 
-        # load settings, classic interface
-        self.neutral.setValue(settings.threephase_calibration_neutral.get())
-        self.right.setValue(settings.threephase_calibration_right.get())
-        self.center_reduction.setValue(center_calib_to_reduction(settings.threephase_calibration_center.get()))
-
-        # load settings, adjust limits
-        self.combobox_type.setCurrentIndex(settings.threephase_transform_combobox_selection.get())
-        self.groupBox_2.setChecked(settings.threephase_transform_enabled.get())
-        self.rotation.setValue(settings.threephase_transform_rotate.get())
-        self.mirror.setChecked(settings.threephase_transform_mirror.get())
-        self.limit_top.setValue(settings.threephase_transform_limit_top.get())
-        self.limit_bottom.setValue(settings.threephase_transform_limit_bottom.get())
-        self.limit_left.setValue(settings.threephase_transform_limit_left.get())
-        self.limit_right.setValue(settings.threephase_transform_limit_right.get())
-
-        self.mapToEdge_start.setValue(settings.threephase_map_to_edge_start.get())
-        self.mapToEdge_length.setValue(settings.threephase_map_to_edge_length.get())
-        self.mapToEdge_invert.setChecked(settings.threephase_map_to_edge_invert.get())
+        self.fill_controls_from_settings()
 
         self.comboBox_interface.addItem("Classic", Interface.Classic)
         self.comboBox_interface.addItem("Modern", Interface.Modern)
@@ -336,3 +319,45 @@ class ThreePhaseSettingsWidget(QtWidgets.QWidget, Ui_ThreePhaseSettingsWidget):
         settings.threephase_map_to_edge_start.set(self.mapToEdge_start.value())
         settings.threephase_map_to_edge_length.set(self.mapToEdge_length.value())
         settings.threephase_map_to_edge_invert.set(self.mapToEdge_invert.isChecked())
+
+    def fill_controls_from_settings(self):
+        # load settings, classic interface
+        self.neutral.setValue(settings.threephase_calibration_neutral.get())
+        self.right.setValue(settings.threephase_calibration_right.get())
+        self.center_reduction.setValue(center_calib_to_reduction(settings.threephase_calibration_center.get()))
+
+        # load settings, adjust limits
+        self.combobox_type.setCurrentIndex(settings.threephase_transform_combobox_selection.get())
+        self.groupBox_2.setChecked(settings.threephase_transform_enabled.get())
+        self.rotation.setValue(settings.threephase_transform_rotate.get())
+        self.mirror.setChecked(settings.threephase_transform_mirror.get())
+        self.limit_top.setValue(settings.threephase_transform_limit_top.get())
+        self.limit_bottom.setValue(settings.threephase_transform_limit_bottom.get())
+        self.limit_left.setValue(settings.threephase_transform_limit_left.get())
+        self.limit_right.setValue(settings.threephase_transform_limit_right.get())
+
+        self.mapToEdge_start.setValue(settings.threephase_map_to_edge_start.get())
+        self.mapToEdge_length.setValue(settings.threephase_map_to_edge_length.get())
+        self.mapToEdge_invert.setChecked(settings.threephase_map_to_edge_invert.get())
+
+    def load_settings(self):
+        # Block signals: the limits are validated against each other on every change,
+        # which would modify them while only some have been updated.
+        controls = [
+            self.neutral, self.right, self.center_reduction,
+            self.combobox_type, self.groupBox_2, self.rotation, self.mirror,
+            self.limit_top, self.limit_bottom, self.limit_left, self.limit_right,
+            self.mapToEdge_start, self.mapToEdge_length, self.mapToEdge_invert,
+        ]
+        for control in controls:
+            control.blockSignals(True)
+        try:
+            self.fill_controls_from_settings()
+        finally:
+            for control in controls:
+                control.blockSignals(False)
+
+        self.adjust_limits_changed()
+        self.reload_calibration_interface()
+        self.classic_calibration_params_changed()
+        self.center_reduction_changed()

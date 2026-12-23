@@ -135,3 +135,7 @@ dmypy.json
 # Local development files
 experiments/
 trace/
+
+# user data
+presets.json
+presets.json.*
