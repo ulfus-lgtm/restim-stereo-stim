@@ -181,6 +181,7 @@ class AlgorithmFactory:
                 tau=self.get_axis_tau(),
                 enable_pulse_frequency_adjustment=self.get_axis_enable_pulse_frequency_adjustment(),
                 enable_burst_gap=self.get_axis_enable_burst_gap(),
+                active_stereo_pairs=self.mainwindow.motion_3.active_stereo_pairs,
             ),
             safety_limits=SafetyParamsFOC(
                 device.min_frequency,

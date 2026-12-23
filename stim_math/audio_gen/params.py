@@ -131,6 +131,8 @@ class FOCStimParams:
     tau: AbstractAxis               # µs
     enable_pulse_frequency_adjustment: AbstractAxis
     enable_burst_gap: AbstractAxis
+    # Returns the stereo pairs if they determine the position and volume, else None
+    active_stereo_pairs: Callable[[], StereoPairs | None] = lambda: None
 
 @dataclass
 class FourphaseFOCStimParams:

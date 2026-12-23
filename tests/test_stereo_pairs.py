@@ -14,7 +14,7 @@ from device.focstim.constants_pb2 import AxisType
 from device.focstim.proto_device import FOCStimProtoDevice
 from qt_ui import settings
 from qt_ui.algorithm_factory import AlgorithmFactory
-from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType
+from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.models.funscript_kit import FunscriptKitModel
 from stim_math import stereo_file
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
@@ -216,6 +216,39 @@ class TestSharedElectrode(unittest.TestCase):
         self.assertIsNone(load_stereo_envelope(write('b.wav', sine(t), 0 * t)).phase)
 
 
+def position_to_currents(alpha, beta):
+    """What the FOC-Stim does with a position (threephase_math.cpp), without calibration"""
+    angle = np.degrees(np.arctan2(beta, alpha))
+    result = np.zeros(3)
+    distance = [abs((angle - x + 180) % 360 - 180) for x in (0, 120, 240)]
+    first, second, third = np.argsort(distance)
+    t = 1 - distance[first] / 60
+    result[[first, second, third]] = 1, 1 - t * t / 2, t * t / 2
+    radius = np.hypot(alpha, beta)
+    return result * radius + 1 - radius
+
+
+class TestThreephase(unittest.TestCase):
+    def test_all_ratios(self):
+        for left in np.linspace(0, 1, 9):
+            for right in np.linspace(0, 1, 9):
+                for phase in np.linspace(0, 2 * np.pi, 13):
+                    p = StereoPairs()
+                    p.set_source(StereoEnvelope(np.full(9, left), np.full(9, right), 1, 800, 800, np.full(9, phase)), 0)
+                    alpha, beta, volume = p.output_threephase(5)
+                    expected = np.array((left, right, abs(left + right * np.exp(1j * phase)))) / 2
+                    self.assertLessEqual(volume, 1)
+                    self.assertLessEqual(np.hypot(alpha, beta), 1 + 1e-9)
+                    np.testing.assert_allclose(position_to_currents(alpha, beta) * volume, expected, atol=1e-6)
+
+    def test_silence_keeps_the_position(self):
+        p = StereoPairs()
+        p.balance = -1
+        position = p.output_threephase(10)[:2]
+        p.muted = True
+        self.assertEqual(p.output_threephase(11), (*position, 0))
+
+
 class TestStereoFile(unittest.TestCase):
     def test_round_trip(self):
         t = timeline(6)
@@ -271,7 +304,7 @@ class TestIntegration(WindowTestCase):
         self.use_device(DeviceType.FOCSTIM_FOUR_PHASE)
         self.panel = self.window.tab_fourphase.stereo_pairs_widget
         self.addCleanup(self.panel.set_file, '')
-        self.window.comboBox_patternSelect.setCurrentText('stereo pairs AB / CD')
+        self.window.comboBox_patternSelect.setCurrentText('audio file')
         self.window.doubleSpinBox_volume.setValue(50)
         factory = AlgorithmFactory(self.window, FunscriptKitModel.load_from_settings(), self.window.page_media.model,
                                    self.window.page_media.current_media_sync(),
@@ -475,6 +508,67 @@ class TestIntegration(WindowTestCase):
         self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
         self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
         settings.stereo_pairs_file.set('')
+
+
+class TestThreephaseIntegration(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        self.use_device(DeviceType.FOCSTIM_THREE_PHASE)
+        self.assertEqual(self.window.comboBox_patternSelect.currentText(), 'Mouse')
+        self.stereo_pairs = self.window.motion_3.stereo_pairs
+        self.addCleanup(self.stereo_pairs.set_source, None, 0)
+        self.window.doubleSpinBox_volume.setValue(50)
+        factory = AlgorithmFactory(self.window, FunscriptKitModel.load_from_settings(), self.window.page_media.model,
+                                   self.window.page_media.current_media_sync(),
+                                   self.window.page_media.current_media_sync(), load_funscripts=False)
+        self.algorithm = factory.create_focstim_3phase_pulsebased(DeviceConfiguration.from_settings())
+        time.sleep(.05)
+
+    def output(self, at_time):
+        self.window.tab_volume.axis_inactivity_volume.add(1)
+        with mock.patch('time.time', return_value=at_time):
+            d = self.algorithm.parameter_dict()
+        return [float(d[a]) for a in (AxisType.AXIS_POSITION_ALPHA, AxisType.AXIS_POSITION_BETA,
+                                      AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS)]
+
+    def test_file_controls_position_and_volume(self):
+        full = self.output(time.time() + 1)[2]
+        self.assertGreater(full, 0)
+        transform = self.window.tab_threephase.transform_params
+        transform.transform_enabled.add(True)       # would mix the channels
+        transform.transform_mirror.add(True)
+        transform.transform_top_limit.add(.2)
+        self.window.comboBox_patternSelect.setCurrentText('audio file')
+        self.stereo_pairs.set_source(StereoEnvelope(np.full(9, .8), np.full(9, .2), 1, 800, 800, np.full(9, np.pi)), 0)
+        alpha, beta, amps = self.output(time.time() + 1)
+        np.testing.assert_allclose(position_to_currents(alpha, beta) * amps / full, (.4, .1, .3), atol=1e-6)
+
+        shown = []
+        self.window.motion_3.position_updated.connect(lambda *x: shown.append(x))
+        self.window.motion_3.timeout()
+        np.testing.assert_allclose(shown[-1], (alpha, beta))
+        dot = self.window.graphicsView_threephase.dot.pos()
+        np.testing.assert_allclose((dot.x() + 5, dot.y() + 5), (beta * -83, alpha * -83))
+
+        axes = self.algorithm.immediate_axes()
+        self.assertEqual(axes, {AxisType.AXIS_POSITION_ALPHA, AxisType.AXIS_POSITION_BETA,
+                                AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS})
+
+    def test_other_patterns_are_not_affected(self):
+        self.stereo_pairs.muted = True
+        self.addCleanup(setattr, self.stereo_pairs, 'muted', False)
+        self.assertGreater(self.output(time.time() + 1)[2], 0)
+        self.assertEqual(self.algorithm.immediate_axes(), set())
+        self.assertFalse(self.window.graphicsView_threephase.stereo_file)
+
+    def test_only_for_focstim(self):
+        for device, waveform, available in (
+                (DeviceType.FOCSTIM_THREE_PHASE, WaveformType.PULSE_BASED, True),
+                (DeviceType.FOCSTIM_THREE_PHASE, WaveformType.A_B_TESTING, False),
+                (DeviceType.AUDIO_THREE_PHASE, WaveformType.PULSE_BASED, False),
+                (DeviceType.FOCSTIM_FOUR_PHASE, WaveformType.PULSE_BASED, True)):
+            self.use_device(device, waveform)
+            self.assertEqual(self.window.comboBox_patternSelect.findText('audio file') != -1, available)
 
 
 if __name__ == '__main__':

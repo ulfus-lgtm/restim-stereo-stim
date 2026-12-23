@@ -31,6 +31,15 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
     def outputs(self):
         return 3
 
+    def immediate_axes(self) -> set:
+        if self.params.active_stereo_pairs():
+            return {
+                AxisType.AXIS_POSITION_ALPHA,
+                AxisType.AXIS_POSITION_BETA,
+                AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS,
+            }
+        return set()
+
     def parameter_dict(self) -> dict:
         t = time.time()
 
@@ -72,8 +81,13 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
             pulse_frequency_calibration = PulseFrequencyCalibration.scale(pulse_frequency)
             volume *= np.clip(pulse_frequency_calibration, 0, 1)
 
-        alpha = self.position_params.position_params.alpha.interpolate(t)
-        beta = self.position_params.position_params.beta.interpolate(t)
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs:
+            alpha, beta, level = stereo_pairs.output_threephase(t)
+            volume *= np.clip(level, 0, 1)
+        else:
+            alpha = self.position_params.position_params.alpha.interpolate(t)
+            beta = self.position_params.position_params.beta.interpolate(t)
 
         if self.sensor_node:
             d = {'volume': volume, 'alpha': alpha, 'beta': beta}
@@ -83,7 +97,8 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
             alpha = d['alpha']
             beta = d['beta']
 
-        alpha, beta = self.position_params.transform_position(alpha, beta)
+        if not stereo_pairs:    # a transform would mix the left and right channel
+            alpha, beta = self.position_params.transform_position(alpha, beta)
 
         if not self.media.is_playing():
             volume *= 0

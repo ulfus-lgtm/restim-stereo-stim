@@ -11,7 +11,7 @@ from stim_math.threephase_coordinate_transform import ThreePhaseCoordinateTransf
     ThreePhaseCoordinateTransformMapToEdge
 
 from PySide6.QtGui import QColor, QMouseEvent, QPainterPath
-from PySide6 import QtCore, QtWidgets, QtGui, QtSvgWidgets
+from PySide6 import QtCore, QtWidgets, QtGui, QtSvg, QtSvgWidgets
 from PySide6.QtCore import Qt
 
 from stim_math.axis import create_temporal_axis, AbstractAxis
@@ -24,6 +24,16 @@ def item_pos_to_ab(x, y):
 
 def ab_to_item_pos(a, b):
     return b * -83, a * -83
+
+
+def _load_svg(name: str, replace: dict[str, str]) -> QtSvg.QSvgRenderer:
+    """Load an image from the resources, with other labels"""
+    file = QtCore.QFile(f':/restim/{name}')
+    file.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+    content = bytes(file.readAll()).decode()
+    for old, new in replace.items():
+        content = content.replace(f'>{old}<', f'>{new}<')
+    return QtSvg.QSvgRenderer(content.encode())
 
 
 class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
@@ -41,6 +51,8 @@ class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
         self.setScene(scene)
         self.scene = scene
         self.background_svg = None
+        self.renderer = None
+        self.stereo_file = False
         self.set_background(stereo=True)
         self.setBackgroundBrush(Qt.white)
 
@@ -87,6 +99,9 @@ class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
             self.background_svg = QtSvgWidgets.QGraphicsSvgItem(":/restim/phase diagram stereostim.svg")
         else:
             self.background_svg = QtSvgWidgets.QGraphicsSvgItem(":/restim/phase diagram foc.svg")
+            if self.stereo_file:
+                self.renderer = _load_svg('phase diagram foc.svg', {'A / neutral': 'A left', 'left': 'right', 'right': 'both'})
+                self.background_svg.setSharedRenderer(self.renderer)
 
         self.scene.addItem(self.background_svg)
         self.background_svg.setPos(
@@ -145,6 +160,15 @@ class ThreephaseWidgetAlphaBeta(ThreephaseWidgetBase):
     def set_transform_params(self, transform_params: ThreephasePositionTransformParams):
         self.transform_params = transform_params
 
+    def set_stereo_file(self, stereo_file: bool):
+        """
+        Audio files use the electrodes in another way: A is left, B is right, C is both.
+        The position is not transformed.
+        """
+        if stereo_file != self.stereo_file:
+            self.stereo_file = stereo_file
+            self.set_background(foc=True)
+
     def set_cursor_position_ab(self, a, b):
         self.refresh_transform()    # TODO: optimize me away
 
@@ -182,28 +206,29 @@ class ThreephaseWidgetAlphaBeta(ThreephaseWidgetBase):
         self.path_item.setPath(p)
 
     def refresh_transform(self):
-        if self.transform_params is not None and self.transform_params.transform_enabled.last_value():
+        params = None if self.stereo_file else self.transform_params
+        if params is not None and params.transform_enabled.last_value():
             self.transform = ThreePhaseCoordinateTransform(
-                self.transform_params.transform_rotation_degrees.last_value(),
-                self.transform_params.transform_mirror.last_value(),
-                self.transform_params.transform_top_limit.last_value(),
-                self.transform_params.transform_bottom_limit.last_value(),
-                self.transform_params.transform_left_limit.last_value(),
-                self.transform_params.transform_right_limit.last_value(),
+                params.transform_rotation_degrees.last_value(),
+                params.transform_mirror.last_value(),
+                params.transform_top_limit.last_value(),
+                params.transform_bottom_limit.last_value(),
+                params.transform_left_limit.last_value(),
+                params.transform_right_limit.last_value(),
             )
-        elif self.transform_params is not None and self.transform_params.map_to_edge_enabled.last_value():
+        elif params is not None and params.map_to_edge_enabled.last_value():
             self.transform = ThreePhaseCoordinateTransformMapToEdge(
-                self.transform_params.map_to_edge_start.last_value(),
-                self.transform_params.map_to_edge_length.last_value(),
-                self.transform_params.map_to_edge_invert.last_value(),
+                params.map_to_edge_start.last_value(),
+                params.map_to_edge_length.last_value(),
+                params.map_to_edge_invert.last_value(),
             )
         else:
             self.transform = ThreePhaseCoordinateTransform(0, 0, 1, -1, -1, 1)
 
         # draw arrow
-        self.arrow.setEnabled(self.transform_params is not None and
-                              self.transform_params.transform_enabled.last_value() and
-                              self.transform_params.transform_rotation_degrees.last_value())
+        self.arrow.setEnabled(params is not None and
+                              params.transform_enabled.last_value() and
+                              params.transform_rotation_degrees.last_value())
         tip_a, tip_b = self.transform.transform(1, 0)
         base_a, base_b = self.transform.transform(0, 0)
         base_a = base_a + (tip_a - base_a) * 0.7
@@ -211,23 +236,25 @@ class ThreephaseWidgetAlphaBeta(ThreephaseWidgetBase):
         self.arrow.setSource(QPointF(*ab_to_item_pos(tip_a, tip_b)))
         self.arrow.setDestination(QPointF(*ab_to_item_pos(base_a, base_b)))
 
-        if self.transform_params is None:
+        if params is None:
+            self.border.setVisible(False)
+            self.arc.setVisible(False)
             return
 
         # draw circle
         self.border.setRect(
-            self.transform_params.transform_left_limit.last_value() * 83,
-            -self.transform_params.transform_bottom_limit.last_value() * 83,
+            params.transform_left_limit.last_value() * 83,
+            -params.transform_bottom_limit.last_value() * 83,
             (
-                        self.transform_params.transform_right_limit.last_value() - self.transform_params.transform_left_limit.last_value()) * 83,
+                        params.transform_right_limit.last_value() - params.transform_left_limit.last_value()) * 83,
             (
-                        self.transform_params.transform_bottom_limit.last_value() - self.transform_params.transform_top_limit.last_value()) * 83,
+                        params.transform_bottom_limit.last_value() - params.transform_top_limit.last_value()) * 83,
         )
-        self.border.setVisible(bool(self.transform_params.transform_enabled.last_value()))
+        self.border.setVisible(bool(params.transform_enabled.last_value()))
 
-        self.arc.setStart(self.transform_params.map_to_edge_start.last_value())
-        self.arc.setLength(self.transform_params.map_to_edge_length.last_value())
-        self.arc.setVisible(bool(self.transform_params.map_to_edge_enabled.last_value()))
+        self.arc.setStart(params.map_to_edge_start.last_value())
+        self.arc.setLength(params.map_to_edge_length.last_value())
+        self.arc.setVisible(bool(params.map_to_edge_enabled.last_value()))
 
     def mouse_event(self, alpha, beta, buttons: QtCore.Qt.MouseButtons, modifiers: QtCore.Qt.KeyboardModifier):
         # if buttons & QtCore.Qt.MouseButton.LeftButton:

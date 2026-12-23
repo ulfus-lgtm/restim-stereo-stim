@@ -90,7 +90,7 @@ class StereoPairsWidget(QGroupBox):
         self.converter.progress.connect(self.convert_progress)
         self.converter.finished.connect(self.convert_finished)
 
-        self.label_pattern = QLabel("Select the pattern 'stereo pairs AB / CD' to use this.")
+        self.label_pattern = QLabel("Select the pattern 'audio file' to use this.")
         self.label_pattern.setWordWrap(True)
 
         self.button_file = QPushButton('Choose…')

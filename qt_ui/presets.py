@@ -104,6 +104,9 @@ TAB_SETTINGS = {
 DEFAULT_IF_MISSING = {settings.stereo_pairs_shared}
 
 
+RENAMED_PATTERNS = {'stereo pairs AB / CD': 'audio file'}
+
+
 class PresetError(Exception):
     """Something the user needs to know about. The message is shown in the UI."""
 
@@ -331,7 +334,8 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
             if setting.dtype is not str and abs(setting.get() - value) > 0.02 + abs(value) * 1e-3:
                 notes.append(f'{setting.key} adjusted from {value:g} to {setting.get():g}')
 
-    index = window.comboBox_patternSelect.findText(preset.pattern)
+    pattern = RENAMED_PATTERNS.get(preset.pattern, preset.pattern)
+    index = window.comboBox_patternSelect.findText(pattern)
     if index != -1:
         window.comboBox_patternSelect.setCurrentIndex(index)
     else:

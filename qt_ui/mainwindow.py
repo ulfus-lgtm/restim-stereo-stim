@@ -158,7 +158,8 @@ class Window(QMainWindow, Ui_MainWindow):
         )
 
         # threephase view
-        self.motion_3 = qt_ui.patterns.threephase_patterns.ThreephaseMotionGenerator(self, self.alpha, self.beta)
+        self.motion_3 = qt_ui.patterns.threephase_patterns.ThreephaseMotionGenerator(
+            self, self.alpha, self.beta, self.tab_fourphase.stereo_pairs_widget.stereo_pairs)
         self.graphicsView_threephase.set_transform_params(self.tab_threephase.transform_params)
         self.graphicsView_threephase.mousePositionChanged.connect(self.motion_3.mouse_event)
         self.motion_3.position_updated.connect(self.graphicsView_threephase.set_cursor_position_ab)
@@ -513,6 +514,7 @@ class Window(QMainWindow, Ui_MainWindow):
     def pattern_selection_changed(self, index):
         pattern = self.comboBox_patternSelect.currentData()
         self.motion_3.set_pattern(pattern)
+        self.graphicsView_threephase.set_stereo_file(self.motion_3.active_stereo_pairs() is not None)
         self.motion_4.set_pattern(pattern)
 
     def signal_start_stop(self):
@@ -687,6 +689,10 @@ class Window(QMainWindow, Ui_MainWindow):
         if config.device_type in (DeviceType.AUDIO_THREE_PHASE, DeviceType.NEOSTIM_THREE_PHASE, DeviceType.FOCSTIM_THREE_PHASE):
             self.comboBox_patternSelect.clear()
             for pattern in self.motion_3.patterns:
+                if pattern is self.motion_3.stereo_pairs_pattern and (
+                        config.device_type != DeviceType.FOCSTIM_THREE_PHASE
+                        or config.waveform_type == WaveformType.A_B_TESTING):
+                    continue    # only implemented for FOC-Stim
                 self.comboBox_patternSelect.addItem(pattern.name(), pattern)
         else:
             self.comboBox_patternSelect.clear()

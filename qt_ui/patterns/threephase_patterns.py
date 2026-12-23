@@ -4,8 +4,10 @@ import numpy as np
 from PySide6 import QtCore
 import qt_ui.settings
 from stim_math.axis import AbstractAxis
+from stim_math.stereo_pairs import StereoPairs
 from qt_ui.patterns.threephase.base import get_registered_patterns
 from qt_ui.patterns.threephase.mouse import MousePattern
+from qt_ui.patterns.threephase.stereo_pairs import ThreephaseStereoPairsPattern
 from qt_ui.services.pattern_service import PatternControlService
 # Import other patterns to trigger registration
 import qt_ui.patterns.threephase  # This will import and register all patterns
@@ -13,7 +15,7 @@ import qt_ui.patterns.threephase  # This will import and register all patterns
 logger = logging.getLogger('restim.motion_generation')
 
 class ThreephaseMotionGenerator(QtCore.QObject):
-    def __init__(self, parent, alpha: AbstractAxis, beta: AbstractAxis):
+    def __init__(self, parent, alpha: AbstractAxis, beta: AbstractAxis, stereo_pairs: StereoPairs):
         super().__init__(parent)
         self.alpha = alpha
         self.beta = beta
@@ -26,6 +28,9 @@ class ThreephaseMotionGenerator(QtCore.QObject):
 
         # Instantiate MousePattern with axes
         self.mouse_pattern = MousePattern(alpha, beta)
+
+        self.stereo_pairs = stereo_pairs
+        self.stereo_pairs_pattern = ThreephaseStereoPairsPattern(stereo_pairs)
 
         # Default to mouse pattern
         self.pattern = self.mouse_pattern
@@ -75,6 +80,9 @@ class ThreephaseMotionGenerator(QtCore.QObject):
                         self.patterns.append(pattern_cls())
                         break
         
+        # after the mouse pattern, which is the default
+        self.patterns.insert(1, self.stereo_pairs_pattern)
+
         logger.info(f"Refreshed patterns: {len(self.patterns)} patterns loaded")
         for pattern in self.patterns:
             logger.debug(f"  - {pattern.name()}")
@@ -93,6 +101,12 @@ class ThreephaseMotionGenerator(QtCore.QObject):
 
     def any_scripts_loaded(self):
         return (self.script_alpha, self.script_beta) != (None, None)
+
+    def active_stereo_pairs(self) -> StereoPairs | None:
+        """The stereo pairs, if they control the output"""
+        if self.pattern is self.stereo_pairs_pattern and not self.any_scripts_loaded():
+            return self.stereo_pairs
+        return None
 
     def set_velocity(self, velocity):
         self.velocity = velocity
@@ -123,8 +137,11 @@ class ThreephaseMotionGenerator(QtCore.QObject):
                 a, b = self.pattern.update(dt * self.velocity)
                 self.alpha.add(a)
                 self.beta.add(b)
-                a = self.alpha.interpolate(time.time() - self.latency)
-                b = self.beta.interpolate(time.time() - self.latency)
+                if self.pattern is self.stereo_pairs_pattern:
+                    a, b = self.pattern.position()
+                else:
+                    a = self.alpha.interpolate(time.time() - self.latency)
+                    b = self.beta.interpolate(time.time() - self.latency)
                 self.position_updated.emit(a, b)
         else:
             if self.script_alpha:

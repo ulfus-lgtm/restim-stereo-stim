@@ -1,6 +1,7 @@
 import numpy as np
 
 from stim_math.stereo_envelope import StereoEnvelope
+from stim_math.threephase_currents import currents_to_position
 
 
 class StereoPairs:
@@ -36,6 +37,7 @@ class StereoPairs:
         self._start_time = 0.0
         self._start_position = 0.0
         self._last_position = (1.0, 1.0, 1.0, 1.0)
+        self._last_position_threephase = (0.0, 0.0)
 
     def set_source(self, envelope: StereoEnvelope | None, at_time: float):
         """Fade in the new source, starting from the beginning"""
@@ -86,15 +88,33 @@ class StereoPairs:
 
         return float(np.clip(left, 0, 1)), float(np.clip(right, 0, 1))
 
+    def shared_currents(self, at_time: float) -> tuple[float, float, float]:
+        """Current of the left, right and shared electrode, [0, 1]"""
+        left, right = self.levels(at_time)
+        phase = self.envelope.phase_at(self.position(at_time)) if self.envelope else np.pi / 2
+        common = float(abs(left + right * np.exp(1j * phase)))
+        # the shared electrode gets up to twice the current of the others
+        return left / 2, right / 2, common / 2
+
+    def output_threephase(self, at_time: float) -> tuple[float, float, float]:
+        """
+        For devices with three electrodes: A is left, B is right, C is shared.
+        Returns alpha and beta [-1, 1], and the volume [0, 1]
+        """
+        currents = self.shared_currents(at_time)
+        volume = max(currents)
+        if volume > 0.001:
+            self._last_position_threephase = currents_to_position(*currents)
+        else:
+            volume = 0.0
+        return *self._last_position_threephase, volume
+
     def output(self, at_time: float) -> tuple[tuple[float, float, float, float], float]:
         """Returns the intensity of electrode A, B, C, D and the volume, all [0, 1]"""
-        left, right = self.levels(at_time)
         if self.shared:
-            phase = self.envelope.phase_at(self.position(at_time)) if self.envelope else np.pi / 2
-            common = float(abs(left + right * np.exp(1j * phase)))
-            # the shared electrode gets up to twice the current of the others
-            electrodes = (left / 2, right / 2, common / 2, 0.0)
+            electrodes = (*self.shared_currents(at_time), 0.0)
         else:
+            left, right = self.levels(at_time)
             electrodes = (left, left, right, right)
         volume = max(electrodes)
         if volume > 0.001:
