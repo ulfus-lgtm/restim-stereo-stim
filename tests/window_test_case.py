@@ -39,7 +39,7 @@ class WindowTestCase(unittest.TestCase):
         for s in (settings.websocket_enabled, settings.tcp_enabled, settings.udp_enabled,
                   settings.serial_enabled, settings.rest_enabled, settings.buttplug_wsdm_enabled):
             s.set(False)
-        for s in (settings.stereo_pairs_file, settings.stereo_pairs_shared, settings.stereo_pairs_swap,
+        for s in (settings.stereo_pairs_file, settings.stereo_pairs_swap,
                   settings.stereo_pairs_balance, settings.stereo_pairs_alternate):
             s.set(s.default_value)
         if os.path.exists('presets.json'):

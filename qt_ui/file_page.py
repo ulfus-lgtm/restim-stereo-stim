@@ -6,20 +6,37 @@ import time
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
-    QPushButton,
-    QSizePolicy, QSlider, QSpinBox, QWidget
+    QButtonGroup, QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
+    QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget
 )
 
 from qt_ui import settings
+from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.file_dialog import FileDialog
 from stim_math import stereo_file
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError
 from stim_math.stereo_pairs import StereoPairs
 
-logger = logging.getLogger('restim.stereo_pairs')
+logger = logging.getLogger('restim.file')
 
 AUDIO_FILES = '*.mp3 *.wav *.flac *.ogg *.aif *.aiff'
+
+MODES = {
+    DeviceType.FOCSTIM_THREE_PHASE: '3-phase',
+    DeviceType.FOCSTIM_FOUR_PHASE: '4-phase',
+}
+WIRING = {
+    DeviceType.FOCSTIM_THREE_PHASE: 'Electrode A = left, B = right, C = both. D is not used.',
+    DeviceType.FOCSTIM_FOUR_PHASE: 'Electrodes A and B = left, C and D = right.',
+}
+
+
+def active_mode() -> DeviceType | None:
+    """None if the active device can't play files"""
+    config = DeviceConfiguration.from_settings()
+    if config.device_type in MODES and config.waveform_type == WaveformType.PULSE_BASED:
+        return config.device_type
+    return None
 
 
 class EnvelopeLoader(QObject):
@@ -79,9 +96,14 @@ def _size(path: str) -> str:
     return f'{size / 1e6:.1f} MB' if size >= 1e6 else f'{size / 1e3:.0f} KB'
 
 
-class StereoPairsWidget(QGroupBox):
+class FilePage(QWidget):
+    """Play a stereostim audio file, and select how the electrodes are used."""
+
+    file_changing = Signal()        # stop the signal
+    mode_selected = Signal(object)  # DeviceType
+
     def __init__(self, parent=None):
-        super().__init__('Stereo pairs', parent)
+        super().__init__(parent)
         self.stereo_pairs = StereoPairs()
         self.path = ''
         self.loader = EnvelopeLoader(self)
@@ -90,14 +112,10 @@ class StereoPairsWidget(QGroupBox):
         self.converter.progress.connect(self.convert_progress)
         self.converter.finished.connect(self.convert_finished)
 
-        self.label_pattern = QLabel("Select the pattern 'audio file' to use this.")
-        self.label_pattern.setWordWrap(True)
-
-        self.button_file = QPushButton('Choose…')
-        self.button_file.setToolTip('Follow the loudness of the left and right channel of an audio file.\n'
+        self.button_open = QPushButton('Open…')
+        self.button_open.setToolTip('Follow the loudness of the left and right channel of an audio file.\n'
                                     'The waveform is set in the pulse settings.')
-        self.button_constant = QPushButton('Constant')
-        self.button_constant.setToolTip('Constant level, without a file')
+        self.button_close = QPushButton('Close file')
         self.button_convert = QPushButton('Convert…')
         self.button_convert.setToolTip('Convert audio files to small .rstim files, that can be used instead.\n'
                                        'The audio files are not changed.')
@@ -106,26 +124,31 @@ class StereoPairsWidget(QGroupBox):
         self.label_file.setTextFormat(Qt.TextFormat.PlainText)
         self.label_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
-        self.shared = QCheckBox('shared electrode: A = left, B = right, C = both')
-        self.shared.setToolTip('For files that make waves with two slightly different frequencies.\n'
-                               'Off: two separate pairs, AB = left, CD = right.\n'
-                               'On: three electrodes, D is not used.')
+        self.mode_group = QButtonGroup(self)
+        self.mode_buttons = {}
+        for device_type, text in MODES.items():
+            button = QPushButton(text, checkable=True)
+            button.setToolTip(f'{WIRING[device_type]}\nSwitching stops the signal.')
+            button.clicked.connect(lambda _=False, d=device_type: self.mode_selected.emit(d))
+            self.mode_group.addButton(button)
+            self.mode_buttons[device_type] = button
+        self.label_mode = QLabel()
+        self.label_mode.setWordWrap(True)
+
         self.swap = QCheckBox('swap left and right')
 
         self.balance_slider = QSlider(Qt.Orientation.Horizontal, minimum=-100, maximum=100)
-        self.balance_slider.setToolTip('Left: weaker CD, right: weaker AB.\nNever makes a side stronger.')
+        self.balance_slider.setToolTip('To the left: weaker right side, to the right: weaker left side.\n'
+                                       'Never makes a side stronger.')
         self.balance = QSpinBox(minimum=-100, maximum=100)
         self.balance.setKeyboardTracking(False)
         self.balance_reset = QPushButton('Center')
 
         self.alternate = QCheckBox('alternate between left and right, times per second:')
-        self.alternate.setToolTip('Only one side is active at a time, so no current flows between separate pairs.\n'
-                                  'Adds a pulsing sensation.')
+        self.alternate.setToolTip('Only one side is active at a time.\nAdds a pulsing sensation.')
         self.alternate_frequency = QDoubleSpinBox(minimum=0.1, maximum=10, singleStep=0.5, decimals=1)
         self.alternate_frequency.setKeyboardTracking(False)
 
-        self.label_left = QLabel()
-        self.label_right = QLabel()
         self.level_left = QProgressBar(maximum=100, textVisible=False)
         self.level_right = QProgressBar(maximum=100, textVisible=False)
 
@@ -137,25 +160,34 @@ class StereoPairsWidget(QGroupBox):
                 layout.addWidget(widget)
             return container
 
-        layout = QFormLayout(self)
-        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        layout.addRow(self.label_pattern)
-        layout.addRow('source', row(self.button_file, self.button_constant, self.button_convert))
-        layout.addRow('', self.label_file)
-        layout.addRow('', self.shared)
+        def group(title):
+            box = QGroupBox(title)
+            layout = QFormLayout(box)
+            layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            self.layout().addWidget(box)
+            return layout
+
+        QVBoxLayout(self)
+        layout = group('File')
+        layout.addRow(row(self.button_open, self.button_close, self.button_convert))
+        layout.addRow(self.label_file)
+        layout = group('Mode')
+        layout.addRow(row(*self.mode_buttons.values()))
+        layout.addRow(self.label_mode)
+        layout = group('Playback')
         layout.addRow('', self.swap)
         layout.addRow('balance', row(self.balance_slider, self.balance, self.balance_reset))
-        layout.addRow(row(self.alternate, self.alternate_frequency))
-        layout.addRow('level', row(self.label_left, self.level_left, self.label_right, self.level_right))
+        layout.addRow('', row(self.alternate, self.alternate_frequency))
+        layout.addRow('level', row(QLabel('left'), self.level_left, QLabel('right'), self.level_right))
+        self.layout().addStretch()
 
-        self.button_file.clicked.connect(self.choose_file)
-        self.button_constant.clicked.connect(lambda: self.set_file(''))
+        self.button_open.clicked.connect(self.choose_file)
+        self.button_close.clicked.connect(lambda: self.open_file(''))
         self.button_convert.clicked.connect(self.choose_files_to_convert)
         self.balance_slider.valueChanged.connect(self.balance.setValue)
         self.balance.valueChanged.connect(self.balance_slider.setValue)
         self.balance.valueChanged.connect(self.controls_changed)
         self.balance_reset.clicked.connect(lambda: self.balance.setValue(0))
-        self.shared.toggled.connect(self.controls_changed)
         self.swap.toggled.connect(self.controls_changed)
         self.alternate.toggled.connect(self.controls_changed)
         self.alternate_frequency.valueChanged.connect(self.controls_changed)
@@ -166,16 +198,29 @@ class StereoPairsWidget(QGroupBox):
         self.level_timer.start()
 
         self.load_settings()
+        self.refresh_mode()
+
+    def refresh_mode(self):
+        """Show the active device"""
+        mode = active_mode()
+        self.mode_group.setExclusive(False)     # allow that none is checked
+        for device_type, button in self.mode_buttons.items():
+            button.setChecked(device_type == mode)
+            button.setEnabled(mode is not None)
+        self.mode_group.setExclusive(True)
+        self.label_mode.setText(WIRING[mode] if mode else
+                                'Files can only be played with a FOC-Stim. Select it with Setup → Device selection.')
 
     def controls_changed(self, _=None):
-        shared = self.shared.isChecked()
-        self.stereo_pairs.set_shared(shared, time.time())
-        self.label_left.setText('A' if shared else 'AB')
-        self.label_right.setText('B' if shared else 'CD')
         self.stereo_pairs.swap = self.swap.isChecked()
         self.stereo_pairs.balance = self.balance.value() / 100
         self.stereo_pairs.alternate = self.alternate.isChecked()
         self.stereo_pairs.alternate_frequency = self.alternate_frequency.value()
+
+    def open_file(self, path: str):
+        """Used when the user selects a file. An empty path closes the file."""
+        self.file_changing.emit()
+        self.set_file(path)
 
     def choose_file(self):
         dialog = FileDialog(self)
@@ -183,7 +228,7 @@ class StereoPairsWidget(QGroupBox):
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setNameFilters([f'Stereostim files (*{stereo_file.EXTENSION} {AUDIO_FILES})', 'All files (*)'])
         if dialog.exec():
-            self.set_file(dialog.selectedFiles()[0])
+            self.open_file(dialog.selectedFiles()[0])
 
     def choose_files_to_convert(self):
         dialog = FileDialog(self)
@@ -216,15 +261,16 @@ class StereoPairsWidget(QGroupBox):
         QMessageBox.information(self, 'Convert', text)
 
     def set_file(self, path: str):
-        """There is no output until the file is loaded. An empty path selects a constant level."""
+        """There is no output until the file is loaded. Without a file, the level is constant."""
         self.path = path
+        self.button_close.setEnabled(bool(path))
         if path:
             self.stereo_pairs.muted = True
             self.label_file.setText(f'Loading {os.path.basename(path)}…')
             self.loader.load(path, settings.tau_us.get() * 1e-6)
         else:
             self.stereo_pairs.set_source(None, time.time())
-            self.label_file.setText('constant level')
+            self.label_file.setText("No file. The pattern 'audio file' has a constant level.")
 
     def file_loaded(self, path: str, result):
         if path != self.path:
@@ -252,11 +298,11 @@ class StereoPairsWidget(QGroupBox):
         beat = envelope.beat_range()
         if beat:
             lines.append(f'{beat[0]:.1f} to {beat[1]:.1f} waves per second between left and right, '
-                         f'needs a shared electrode')
+                         f'made for 3-phase')
         carriers = [c for c in (envelope.carrier_left, envelope.carrier_right) if c is not None]
         if not beat and len(carriers) == 2 and abs(carriers[0] - carriers[1]) > 5:
-            lines.append('The channels have different frequencies, but both pairs use the carrier '
-                         'frequency from the pulse settings.')
+            lines.append('The channels have different frequencies, but all electrodes use the '
+                         'carrier frequency from the pulse settings.')
         return '\n'.join(lines)
 
     def refresh_levels(self):
@@ -266,7 +312,6 @@ class StereoPairsWidget(QGroupBox):
             self.level_right.setValue(round(right * 100))
 
     def load_settings(self):
-        self.shared.setChecked(settings.stereo_pairs_shared.get())
         self.swap.setChecked(settings.stereo_pairs_swap.get())
         self.balance.setValue(round(settings.stereo_pairs_balance.get()))
         self.alternate.setChecked(settings.stereo_pairs_alternate.get())
@@ -275,7 +320,6 @@ class StereoPairsWidget(QGroupBox):
         self.set_file(settings.stereo_pairs_file.get())
 
     def save_settings(self):
-        settings.stereo_pairs_shared.set(self.shared.isChecked())
         settings.stereo_pairs_swap.set(self.swap.isChecked())
         settings.stereo_pairs_balance.set(float(self.balance.value()))
         settings.stereo_pairs_alternate.set(self.alternate.isChecked())

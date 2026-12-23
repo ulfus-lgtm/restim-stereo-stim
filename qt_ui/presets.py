@@ -13,7 +13,7 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 
-from qt_ui import settings
+from qt_ui import file_page, settings
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from stim_math.limits import WaveformAmpltiudeFOC
 
@@ -83,26 +83,26 @@ TAB_SETTINGS = {
         settings.threephase_map_to_edge_length,
         settings.threephase_map_to_edge_invert,
     ],
+    'page_file': [
+        settings.stereo_pairs_file,
+        settings.stereo_pairs_swap,
+        settings.stereo_pairs_balance,
+        settings.stereo_pairs_alternate,
+        settings.stereo_pairs_alternate_frequency,
+    ],
     'tab_fourphase': [
         settings.fourphase_calibration_a,
         settings.fourphase_calibration_b,
         settings.fourphase_calibration_c,
         settings.fourphase_calibration_d,
         settings.fourphase_calibration_center_reduction,
-        settings.stereo_pairs_file,
-        settings.stereo_pairs_shared,
-        settings.stereo_pairs_swap,
-        settings.stereo_pairs_balance,
-        settings.stereo_pairs_alternate,
-        settings.stereo_pairs_alternate_frequency,
     ],
 }
 
 
-# Older presets don't have these. Use the default instead of the current value, because
-# the current value could be for different electrode wiring.
-DEFAULT_IF_MISSING = {settings.stereo_pairs_shared}
 
+# Before files could be played in three-phase mode, this option did the same with a four-phase device.
+OLD_SHARED_ELECTRODE = 'stereo_pairs/shared'
 
 RENAMED_PATTERNS = {'stereo pairs AB / CD': 'audio file'}
 
@@ -156,6 +156,19 @@ def _to_type(value, dtype):
     return dtype(value)
 
 
+def _upgrade(preset: Preset) -> Preset:
+    """Convert presets from older versions"""
+    preset.pattern = RENAMED_PATTERNS.get(preset.pattern, preset.pattern)
+    if preset.values.pop(OLD_SHARED_ELECTRODE, False) is True and preset.device_type == DeviceType.FOCSTIM_FOUR_PHASE.value:
+        # The electrodes are used in the same way: A is left, B is right, C is both. Start without calibration.
+        preset.device_type = DeviceType.FOCSTIM_THREE_PHASE.value
+        for setting in TAB_SETTINGS['tab_fourphase']:
+            preset.values.pop(setting.key, None)
+        for setting in TAB_SETTINGS['tab_threephase']:
+            preset.values[setting.key] = setting.default_value
+    return preset
+
+
 class PresetStore:
     def __init__(self, path=None):
         self.path = path or os.path.join(os.getcwd(), 'presets.json')
@@ -169,7 +182,7 @@ class PresetStore:
                 data = json.load(f)
             if data['format'] != FILE_FORMAT:
                 raise ValueError(f"unknown file format {data['format']}")
-            self.presets = [Preset.from_dict(d) for d in data['presets']]
+            self.presets = [_upgrade(Preset.from_dict(d)) for d in data['presets']]
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
@@ -259,7 +272,10 @@ def check_preset_matches_device(preset: Preset, config: DeviceConfiguration):
 def _active_tabs(window):
     for tab_name, tab_settings in TAB_SETTINGS.items():
         tab = getattr(window, tab_name)
-        if window.tabWidget.isTabVisible(window.tabWidget.indexOf(tab)):
+        if tab is window.page_file:
+            if file_page.active_mode():
+                yield tab, tab_settings
+        elif window.tabWidget.isTabVisible(window.tabWidget.indexOf(tab)):
             yield tab, tab_settings
 
 
@@ -314,9 +330,6 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
         tab.save_settings()     # anything missing in the preset keeps its current value
         wanted = {}
         for setting in tab_settings:
-            if setting.key not in preset.values and setting in DEFAULT_IF_MISSING:
-                wanted[setting] = setting.default_value
-                continue
             if setting.key not in preset.values:
                 notes.append(f'{setting.key} is not in the preset')
                 continue
@@ -334,8 +347,7 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
             if setting.dtype is not str and abs(setting.get() - value) > 0.02 + abs(value) * 1e-3:
                 notes.append(f'{setting.key} adjusted from {value:g} to {setting.get():g}')
 
-    pattern = RENAMED_PATTERNS.get(preset.pattern, preset.pattern)
-    index = window.comboBox_patternSelect.findText(pattern)
+    index = window.comboBox_patternSelect.findText(preset.pattern)
     if index != -1:
         window.comboBox_patternSelect.setCurrentIndex(index)
     else:

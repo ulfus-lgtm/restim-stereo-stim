@@ -6,16 +6,14 @@ from enum import Enum
 
 from PySide6 import QtGui
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon
 from PySide6.QtHttpServer import QHttpServerRequest
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QSizePolicy, QFrame, QStyleFactory, QVBoxLayout, QHBoxLayout, QLCDNumber
 )
 import logging
 
-from net.media_source.interface import MediaConnectionState
+from net.media_source.internal import Internal
 from qt_ui.algorithm_factory import AlgorithmFactory
-from qt_ui.audio_write_dialog import AudioWriteDialog
 from qt_ui.main_window_ui import Ui_MainWindow
 import qt_ui.patterns.threephase_patterns
 import qt_ui.patterns.fourphase_patterns
@@ -35,10 +33,10 @@ import net.serialproxy
 import net.buttplug_wsdm_client
 from qt_ui import resources
 from qt_ui.models.funscript_kit import FunscriptKitModel
+from qt_ui.models.script_mapping import ScriptMappingModel
 from device.focstim.proto_device import FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_HZ
 from device.neostim.neostim_device import NeoStim
 from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
-from qt_ui.widgets.icon_with_connection_status import IconWithConnectionStatus
 from qt_ui.widgets.preset_widget import PresetWidget
 from stim_math.axis import create_temporal_axis
 
@@ -56,7 +54,6 @@ logger = logging.getLogger('restim.main')
 class PlayState(Enum):
     STOPPED = 0
     PLAYING = 1
-    WAITING_ON_LOAD = 2  # the audio is stopped, but is ready to be auto-started once funscripts are loaded.
 
 
 class Window(QMainWindow, Ui_MainWindow):
@@ -65,6 +62,10 @@ class Window(QMainWindow, Ui_MainWindow):
         self.setupUi(self)
 
         self.sleep_inhibitor = SleepInhibitor()
+
+        # there is no media player and there are no funscripts
+        self.media_sync = Internal()
+        self.script_mapping = ScriptMappingModel()
 
         self._set_playstate(PlayState.STOPPED)
 
@@ -159,24 +160,22 @@ class Window(QMainWindow, Ui_MainWindow):
 
         # threephase view
         self.motion_3 = qt_ui.patterns.threephase_patterns.ThreephaseMotionGenerator(
-            self, self.alpha, self.beta, self.tab_fourphase.stereo_pairs_widget.stereo_pairs)
+            self, self.alpha, self.beta, self.page_file.stereo_pairs)
         self.graphicsView_threephase.set_transform_params(self.tab_threephase.transform_params)
         self.graphicsView_threephase.mousePositionChanged.connect(self.motion_3.mouse_event)
         self.motion_3.position_updated.connect(self.graphicsView_threephase.set_cursor_position_ab)
         self.motion_3.path_updated.connect(self.graphicsView_threephase.set_path)
-        self.graphicsView_threephase.set_sensor_widget(self.page_sensors)
 
         # fourphase view
         self.motion_4 = qt_ui.patterns.fourphase_patterns.FourphaseMotionGenerator(
             self, self.intensity_a, self.intensity_b, self.intensity_c, self.intensity_d,
-            self.tab_fourphase.stereo_pairs_widget.stereo_pairs)
+            self.page_file.stereo_pairs)
         self.graphicsView_fourphase.mouse_update_all.connect(self.motion_4.mouse_event)
         self.graphicsView_fourphase.mouse_update_e1.connect(self.motion_4.mouse_event_e1)
         self.graphicsView_fourphase.mouse_update_e2.connect(self.motion_4.mouse_event_e2)
         self.graphicsView_fourphase.mouse_update_e3.connect(self.motion_4.mouse_event_e3)
         self.graphicsView_fourphase.mouse_update_e4.connect(self.motion_4.mouse_event_e4)
         self.motion_4.position_updated.connect(self.graphicsView_fourphase.set_electrode_intensities)
-        self.graphicsView_fourphase.set_sensor_widget(self.page_sensors)
 
         # TODO: implement details for 4-phase
         self.tab_details.set_axis(
@@ -197,10 +196,6 @@ class Window(QMainWindow, Ui_MainWindow):
 
         self.websocket_server = net.websocketserver.WebSocketServer(self)
         self.websocket_server.new_tcode_command.connect(self.tcode_command_router.route_command)
-
-        self.websocket_server.incoming_as5311_data.connect(self.page_sensors.new_as5311_sensor_data_from_network)
-        self.websocket_server.incoming_imu_data.connect(self.page_sensors.new_imu_sensor_data_from_network)
-        self.websocket_server.incoming_pressure_data.connect(self.page_sensors.new_pressure_sensor_data_from_network)
 
         self.http_server = net.http_server.HttpServer(self)
         self.http_server.route('/v1/status', self.api_status)
@@ -225,11 +220,8 @@ class Window(QMainWindow, Ui_MainWindow):
             self.intensity_d,
         ])
 
-        # stop audio when user modifies settings in media tab
-        self.page_media.dialogOpened.connect(self.signal_stop)
-        self.page_media.funscriptMappingChanged.connect(self.funscript_mapping_changed)
-        self.page_media.connectionStatusChanged.connect(self.media_connection_status_changed)
-        self.page_media.bake_audio_button.clicked.connect(self.open_write_audio_dialog)
+        self.page_file.file_changing.connect(self.signal_stop)
+        self.page_file.mode_selected.connect(self.set_mode)
 
         # trigger updates.... maybe not all needed?
         # self.tab_carrier.settings_changed()
@@ -259,8 +251,6 @@ class Window(QMainWindow, Ui_MainWindow):
         self.about_dialog = qt_ui.about_dialog.AboutDialog(self)
         self.actionAbout.triggered.connect(self.open_about_dialog)
 
-        self.iconMedia = IconWithConnectionStatus(self.actionMedia.icon(), self.toolBar.widgetForAction(self.actionMedia))
-        self.actionMedia.setIcon(QIcon(self.iconMedia))
         # self.iconDevice = IconWithConnectionStatus(self.actionDevice.icon(), self.toolBar.widgetForAction(self.actionDevice))
         # self.actionDevice.setIcon(QIcon(self.iconDevice))
 
@@ -278,16 +268,10 @@ class Window(QMainWindow, Ui_MainWindow):
             self.timer.timeout.connect(self.open_setup_wizard)
             self.timer.start(0)
 
-        self.autostart_timer = QTimer()
-        self.autostart_timer.setSingleShot(True)
-        self.autostart_timer.timeout.connect(self.autostart_timeout)
-        self.autostart_timer.setInterval(5000)
-
     def connect_signals_slots_actionbar(self):
         def uncheck():
             self.actionControl.setChecked(False)
-            self.actionMedia.setChecked(False)
-            self.actionSensors.setChecked(False)
+            self.actionFile.setChecked(False)
             # self.actionDevice.setChecked(False)
             # self.actionLog.setChecked(False)
 
@@ -296,15 +280,10 @@ class Window(QMainWindow, Ui_MainWindow):
             self.actionControl.setChecked(True)
             self.stackedWidget.setCurrentIndex(self.stackedWidget.indexOf(self.page_control))
 
-        def show_media():
+        def show_file():
             uncheck()
-            self.actionMedia.setChecked(True)
-            self.stackedWidget.setCurrentIndex(self.stackedWidget.indexOf(self.page_media))
-
-        def show_sensors():
-            uncheck()
-            self.actionSensors.setChecked(True)
-            self.stackedWidget.setCurrentIndex(self.stackedWidget.indexOf(self.page_sensors))
+            self.actionFile.setChecked(True)
+            self.stackedWidget.setCurrentIndex(self.stackedWidget.indexOf(self.page_file))
 
         # def show_device():
         #     uncheck()
@@ -317,8 +296,7 @@ class Window(QMainWindow, Ui_MainWindow):
         #     self.stackedWidget.setCurrentIndex(self.stackedWidget.indexOf(self.page_log))
 
         self.actionControl.triggered.connect(show_control)
-        self.actionMedia.triggered.connect(show_media)
-        self.actionSensors.triggered.connect(show_sensors)
+        self.actionFile.triggered.connect(show_file)
         # self.actionDevice.triggered.connect(show_device)
         # self.actionLog.triggered.connect(show_log)
         self.actionStart.triggered.connect(self.signal_start_stop)
@@ -327,38 +305,23 @@ class Window(QMainWindow, Ui_MainWindow):
         self.last_device_volume = value
         self.device_volume_display.display(int(round(value * 100)))
 
-    def media_connection_status_changed(self, status: MediaConnectionState):
-        """
-        Called whenever the media connection status changes.
-        """
-        if status.is_playing():
-            self.iconMedia.set_playing()
-        elif status.is_connected():
-            self.iconMedia.set_connected()
-        else:
-            self.iconMedia.set_not_connected()
+    def create_algorithm_factory(self) -> AlgorithmFactory:
+        return AlgorithmFactory(
+            self,
+            FunscriptKitModel.load_from_settings(),
+            self.script_mapping,
+            self.media_sync,
+            self.media_sync,
+            load_funscripts=False,
+        )
 
     def funscript_mapping_changed(self):
         """
-        Called whenever the loaded funscripts change
+        Link the controls to the axes. Called whenever the settings change.
         """
-        logger.info('funscript mapping changed, re-linking scripts.')
-        if self.page_media.autostart_enabled():
-            if self.playstate == PlayState.PLAYING:
-                self.signal_stop(PlayState.WAITING_ON_LOAD)
-                self.autostart_timer.start()
-        else:
-            self.signal_stop(PlayState.STOPPED)
+        self.signal_stop(PlayState.STOPPED)
 
-        device = DeviceConfiguration.from_settings()
-        algorithm_factory = AlgorithmFactory(
-            self,
-            FunscriptKitModel.load_from_settings(),
-            self.page_media.model,
-            self.page_media.current_media_sync(),
-            self.page_media.current_media_sync(),
-            load_funscripts=not self.page_media.is_internal(),
-        )
+        algorithm_factory = self.create_algorithm_factory()
 
         # 3-phase visualization
         self.motion_3.set_scripts(
@@ -411,16 +374,6 @@ class Window(QMainWindow, Ui_MainWindow):
 
         # neostim tab
         # TODO
-
-        # sensors tab
-        self.page_sensors.set_sensor_suppression_axis(algorithm_factory.get_axis_sensor_suppression())
-
-        if all((not self.page_media.is_internal(),
-                self.page_media.has_media_file_loaded(),
-                self.page_media.autostart_enabled(),
-                self.playstate == PlayState.WAITING_ON_LOAD)):
-            logger.info("autostart audio")
-            self.signal_start()
 
     def refresh_device_type(self):
         def set_visible(widget, state):
@@ -508,8 +461,21 @@ class Window(QMainWindow, Ui_MainWindow):
             self.graphicsView_threephase.set_background(foc=True)
             self.tab_threephase.phase_widget_calibration.set_background(foc=True)
 
+        self.page_file.refresh_mode()
         self.refresh_pattern_combobox()
         self.foc_device_stats.reset_utilization()
+
+    def set_mode(self, device_type: DeviceType):
+        """Switch the FOC-Stim between three-phase and four-phase. The limits stay the same."""
+        config = DeviceConfiguration.from_settings()
+        if device_type == config.device_type:
+            return
+        self.signal_stop(PlayState.STOPPED)
+        self.save_settings()
+        config.device_type = device_type
+        config.save()
+        self.refresh_device_type()
+        self.reload_settings()
 
     def pattern_selection_changed(self, index):
         pattern = self.comboBox_patternSelect.currentData()
@@ -527,18 +493,10 @@ class Window(QMainWindow, Ui_MainWindow):
         assert self.output_device is None
 
         # always play stereo files from the beginning
-        self.tab_fourphase.stereo_pairs_widget.stereo_pairs.restart(time.time())
+        self.page_file.stereo_pairs.restart(time.time())
 
-        self.autostart_timer.stop()
         device = DeviceConfiguration.from_settings()
-        algorithm_factory = AlgorithmFactory(
-            self,
-            FunscriptKitModel.load_from_settings(),
-            self.page_media.model,
-            self.page_media.current_media_sync(),
-            self.page_media.current_media_sync(),
-            load_funscripts=not self.page_media.is_internal(),
-        )
+        algorithm_factory = self.create_algorithm_factory()
         algorithm = algorithm_factory.create_algorithm(device)
 
         if device.device_type in [
@@ -575,11 +533,6 @@ class Window(QMainWindow, Ui_MainWindow):
                 self._set_playstate(PlayState.PLAYING)
                 self.output_device.disconnected.connect(self.signal_stop)
 
-                output_device.new_as5311_sensor_data.connect(self.page_sensors.new_as5311_sensor_data_from_device)
-                output_device.new_imu_sensor_data.connect(self.page_sensors.new_imu_sensor_data_from_device)
-                output_device.new_pressure_sensor_data.connect(self.page_sensors.new_pressure_sensor_data_from_device)
-                algorithm.sensor_node = self.page_sensors
-
                 output_device.new_as5311_sensor_data.connect(self.websocket_server.transmit_as5311_data)
                 output_device.new_imu_sensor_data.connect(self.websocket_server.transmit_imu_data)
                 output_device.new_pressure_sensor_data.connect(self.websocket_server.transmit_pressure_data)
@@ -606,14 +559,8 @@ class Window(QMainWindow, Ui_MainWindow):
             self.output_device = None
         self._set_playstate(new_playstate)
 
-    def autostart_timeout(self):
-        print('autostart timeout')
-        if self.playstate == PlayState.WAITING_ON_LOAD:
-            logger.info("autostart timeout reached. No longer starting audio on file load")
-            self.signal_stop(PlayState.STOPPED)
-
     def refresh_play_button_icon(self):
-        if self.playstate in (PlayState.PLAYING, PlayState.WAITING_ON_LOAD):
+        if self.playstate == PlayState.PLAYING:
             self.actionStart.setIcon(QtGui.QIcon(":/restim/stop-sign_poly.svg"))
             self.actionStart.setText("Stop")
         else:
@@ -660,13 +607,6 @@ class Window(QMainWindow, Ui_MainWindow):
     def open_about_dialog(self):
         self.signal_stop(PlayState.STOPPED)
         self.about_dialog.exec()
-
-    def open_write_audio_dialog(self):
-        device = DeviceConfiguration.from_settings()
-        kit = FunscriptKitModel.load_from_settings()
-        filename = self.page_media.loaded_media_path
-        dialog = AudioWriteDialog(self, kit, self.page_media.model, device, filename)
-        dialog.exec()
 
     def reload_settings(self):
         """
@@ -717,8 +657,7 @@ class Window(QMainWindow, Ui_MainWindow):
         self.tab_vibrate.save_settings()
         self.tab_pulse_settings.save_settings()
         self.tab_volume.save_settings()
-        self.page_media.save_settings()
-        self.page_sensors.save_settings()
+        self.page_file.save_settings()
 
     def closeEvent(self, event):
         logger.warning('Shutting down')

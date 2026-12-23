@@ -9,9 +9,9 @@ class StereoPairs:
     Use four electrodes like the two channels of a stereostim box:
     electrodes A and B are the left channel, C and D are the right channel.
 
-    Or like two channels that share an electrode: A is left, B is right and the current
-    of both returns through C. The phase between the channels determines if they add up
-    or cancel out in C. D is not used.
+    Or three electrodes like two channels that share an electrode: A is left, B is right
+    and the current of both returns through C. The phase between the channels determines
+    if they add up or cancel out in C.
 
     The device only interprets electrode intensities relative to the strongest electrode.
     So the levels are split in a position (the ratio between left and right)
@@ -27,8 +27,7 @@ class StereoPairs:
         self.envelope: StereoEnvelope | None = None     # None: constant level
         self.muted = False      # no output, used while there is no usable file
         self._fade_in_time = -float('inf')
-        self.shared = False     # use a shared electrode
-        self.swap = False       # AB is the right channel of the file, CD the left
+        self.swap = False       # exchange the channels of the file
         self.balance = 0.0      # -1: only left, 0: equal, 1: only right
         self.alternate = False
         self.alternate_frequency = 5.0  # Hz
@@ -46,11 +45,6 @@ class StereoPairs:
         self._fade_in_time = at_time
         self.muted = False
 
-    def set_shared(self, shared: bool, at_time: float):
-        if shared != self.shared:
-            self.shared = shared
-            self._fade_in_time = at_time    # the current takes a different path
-
     def restart(self, at_time: float):
         """Start from the beginning of the file"""
         self._start_time = at_time
@@ -65,7 +59,7 @@ class StereoPairs:
         return self._start_position + (at_time - self._start_time) * self._speed
 
     def levels(self, at_time: float) -> tuple[float, float]:
-        """Level of the left (AB) and right (CD) side, [0, 1]"""
+        """Level of the left and right side, [0, 1]"""
         if self.muted:
             return 0.0, 0.0
 
@@ -110,15 +104,14 @@ class StereoPairs:
         return *self._last_position_threephase, volume
 
     def output(self, at_time: float) -> tuple[tuple[float, float, float, float], float]:
-        """Returns the intensity of electrode A, B, C, D and the volume, all [0, 1]"""
-        if self.shared:
-            electrodes = (*self.shared_currents(at_time), 0.0)
-        else:
-            left, right = self.levels(at_time)
-            electrodes = (left, left, right, right)
-        volume = max(electrodes)
+        """
+        For devices with four electrodes.
+        Returns the intensity of electrode A, B, C, D and the volume, all [0, 1]
+        """
+        left, right = self.levels(at_time)
+        volume = max(left, right)
         if volume > 0.001:
-            self._last_position = tuple(x / volume for x in electrodes)
+            self._last_position = (left / volume, left / volume, right / volume, right / volume)
         else:
             volume = 0.0
         return self._last_position, volume

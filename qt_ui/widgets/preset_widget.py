@@ -3,8 +3,8 @@ from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QGroupBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy
 )
 
-from qt_ui import presets, settings
-from qt_ui.device_wizard.enums import DeviceConfiguration
+from qt_ui import file_page, presets, settings
+from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.presets import Preset, PresetError, PresetStore
 
 MAX_MESSAGE_LINES = 4
@@ -98,6 +98,8 @@ class PresetWidget(QGroupBox):
         preset = self.selected()
         if preset is None:
             return
+        if not self.select_mode(preset):
+            return
         config = DeviceConfiguration.from_settings()
         presets.check_preset_matches_device(preset, config)
 
@@ -112,6 +114,20 @@ class PresetWidget(QGroupBox):
         if not restore_limit:
             notes.insert(0, f'current limit kept at {config.waveform_amplitude_amps * 1000:.0f} mA')
         self.set_message(f"Loaded '{preset.name}'.", notes)
+
+    def select_mode(self, preset: Preset) -> bool:
+        """Offer to switch between three-phase and four-phase. Returns False to cancel."""
+        current = file_page.active_mode()
+        wanted = DeviceType(preset.device_type)
+        if current is None or wanted == current or wanted not in file_page.MODES \
+                or preset.waveform_type != WaveformType.PULSE_BASED.value:
+            return True
+        if not self.confirm(f"'{preset.name}' is for {file_page.MODES[wanted]}. "
+                            f"Switch from {file_page.MODES[current]} to {file_page.MODES[wanted]}?\n\n"
+                            f"For audio files: {file_page.WIRING[wanted]}"):
+            return False
+        self.window_.set_mode(wanted)
+        return True
 
     def save_new(self):
         presets.check_device_supported(DeviceConfiguration.from_settings())

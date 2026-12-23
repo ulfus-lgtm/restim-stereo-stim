@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.9.3
+## Created by: Qt User Interface Compiler version 6.12.1
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -23,11 +23,10 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFrame,
 
 from qt_ui.ab_test_widget import ABTestWidget
 from qt_ui.carrier_settings_widget import CarrierSettingsWidget
+from qt_ui.file_page import FilePage
 from qt_ui.four_phase_settings_widget import FourPhaseSettingsWidget
-from qt_ui.media_settings_widget import MediaSettingsWidget
 from qt_ui.neostim_settings_widget import NeoStimSettingsWidget
 from qt_ui.pulse_settings_widget import PulseSettingsWidget
-from qt_ui.sensors_widget import SensorsWidget
 from qt_ui.three_phase_settings_widget import ThreePhaseSettingsWidget
 from qt_ui.vibration_settings_widget import VibrationSettingsWidget
 from qt_ui.volume_control_widget import VolumeControlWidget
@@ -59,12 +58,12 @@ class Ui_MainWindow(object):
         icon1 = QIcon()
         icon1.addFile(u":/restim/sliders_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         self.actionControl.setIcon(icon1)
-        self.actionMedia = QAction(MainWindow)
-        self.actionMedia.setObjectName(u"actionMedia")
-        self.actionMedia.setCheckable(True)
+        self.actionFile = QAction(MainWindow)
+        self.actionFile.setObjectName(u"actionFile")
+        self.actionFile.setCheckable(True)
         icon2 = QIcon()
-        icon2.addFile(u":/restim/film-1_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
-        self.actionMedia.setIcon(icon2)
+        icon2.addFile(u":/restim/activity-1_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
+        self.actionFile.setIcon(icon2)
         self.actionDevice = QAction(MainWindow)
         self.actionDevice.setObjectName(u"actionDevice")
         self.actionDevice.setCheckable(True)
@@ -91,12 +90,6 @@ class Ui_MainWindow(object):
         self.actionFirmware_updater.setObjectName(u"actionFirmware_updater")
         self.actionAbout = QAction(MainWindow)
         self.actionAbout.setObjectName(u"actionAbout")
-        self.actionSensors = QAction(MainWindow)
-        self.actionSensors.setObjectName(u"actionSensors")
-        self.actionSensors.setCheckable(True)
-        icon6 = QIcon()
-        icon6.addFile(u":/restim/activity-1_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
-        self.actionSensors.setIcon(icon6)
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.horizontalLayout = QHBoxLayout(self.centralwidget)
@@ -243,12 +236,9 @@ class Ui_MainWindow(object):
         self.horizontalLayout_2.addWidget(self.tabWidget)
 
         self.stackedWidget.addWidget(self.page_control)
-        self.page_media = MediaSettingsWidget()
-        self.page_media.setObjectName(u"page_media")
-        self.stackedWidget.addWidget(self.page_media)
-        self.page_sensors = SensorsWidget()
-        self.page_sensors.setObjectName(u"page_sensors")
-        self.stackedWidget.addWidget(self.page_sensors)
+        self.page_file = FilePage()
+        self.page_file.setObjectName(u"page_file")
+        self.stackedWidget.addWidget(self.page_file)
 
         self.horizontalLayout.addWidget(self.stackedWidget)
 
@@ -282,8 +272,7 @@ class Ui_MainWindow(object):
         self.menuTools.addAction(self.actionFirmware_updater)
         self.menuHelp.addAction(self.actionAbout)
         self.toolBar.addAction(self.actionControl)
-        self.toolBar.addAction(self.actionMedia)
-        self.toolBar.addAction(self.actionSensors)
+        self.toolBar.addAction(self.actionFile)
         self.toolBar.addAction(self.actionStart)
 
         self.retranslateUi(MainWindow)
@@ -305,9 +294,9 @@ class Ui_MainWindow(object):
 #if QT_CONFIG(shortcut)
         self.actionControl.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+1", None))
 #endif // QT_CONFIG(shortcut)
-        self.actionMedia.setText(QCoreApplication.translate("MainWindow", u"Sync Media", None))
+        self.actionFile.setText(QCoreApplication.translate("MainWindow", u"File", None))
 #if QT_CONFIG(shortcut)
-        self.actionMedia.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+2", None))
+        self.actionFile.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+2", None))
 #endif // QT_CONFIG(shortcut)
         self.actionDevice.setText(QCoreApplication.translate("MainWindow", u"Device", None))
 #if QT_CONFIG(shortcut)
@@ -322,10 +311,6 @@ class Ui_MainWindow(object):
         self.actionFunscript_decomposition.setText(QCoreApplication.translate("MainWindow", u"Funscript decomposition", None))
         self.actionFirmware_updater.setText(QCoreApplication.translate("MainWindow", u"Firmware updater", None))
         self.actionAbout.setText(QCoreApplication.translate("MainWindow", u"About", None))
-        self.actionSensors.setText(QCoreApplication.translate("MainWindow", u"Sensors", None))
-#if QT_CONFIG(shortcut)
-        self.actionSensors.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+3", None))
-#endif // QT_CONFIG(shortcut)
         self.groupBox_volume.setTitle(QCoreApplication.translate("MainWindow", u"volume", None))
         self.groupBox_pattern.setTitle(QCoreApplication.translate("MainWindow", u"Pattern generator", None))
         self.comboBox_patternSelect.setItemText(0, QCoreApplication.translate("MainWindow", u"Mouse", None))

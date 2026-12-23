@@ -291,8 +291,7 @@
         </item>
        </layout>
       </widget>
-      <widget class="MediaSettingsWidget" name="page_media"/>
-      <widget class="SensorsWidget" name="page_sensors"/>
+      <widget class="FilePage" name="page_file"/>
      </widget>
     </item>
    </layout>
@@ -356,8 +355,7 @@
     <bool>false</bool>
    </attribute>
    <addaction name="actionControl"/>
-   <addaction name="actionMedia"/>
-   <addaction name="actionSensors"/>
+   <addaction name="actionFile"/>
    <addaction name="actionStart"/>
   </widget>
   <action name="actionFunscript_conversion">
@@ -393,16 +391,16 @@
     <string>Ctrl+1</string>
    </property>
   </action>
-  <action name="actionMedia">
+  <action name="actionFile">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="icon">
     <iconset resource="../resources/restim.qrc">
-     <normaloff>:/restim/film-1_poly.svg</normaloff>:/restim/film-1_poly.svg</iconset>
+     <normaloff>:/restim/activity-1_poly.svg</normaloff>:/restim/activity-1_poly.svg</iconset>
    </property>
    <property name="text">
-    <string>Sync Media</string>
+    <string>File</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+2</string>
@@ -470,21 +468,6 @@
     <string>About</string>
    </property>
   </action>
-  <action name="actionSensors">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="icon">
-    <iconset resource="../resources/restim.qrc">
-     <normaloff>:/restim/activity-1_poly.svg</normaloff>:/restim/activity-1_poly.svg</iconset>
-   </property>
-   <property name="text">
-    <string>Sensors</string>
-   </property>
-   <property name="shortcut">
-    <string>Ctrl+3</string>
-   </property>
-  </action>
  </widget>
  <customwidgets>
   <customwidget>
@@ -534,9 +517,9 @@
    <container>1</container>
   </customwidget>
   <customwidget>
-   <class>MediaSettingsWidget</class>
+   <class>FilePage</class>
    <extends>QWidget</extends>
-   <header>qt_ui/media_settings_widget.h</header>
+   <header>qt_ui/file_page.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>
@@ -555,12 +538,6 @@
    <class>FourPhaseSettingsWidget</class>
    <extends>QWidget</extends>
    <header>qt_ui/four_phase_settings_widget.h</header>
-   <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>SensorsWidget</class>
-   <extends>QWidget</extends>
-   <header>qt_ui/sensors_widget.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>

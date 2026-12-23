@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import re
 import time
 import math
 import numpy as np
@@ -31,8 +32,9 @@ def _load_svg(name: str, replace: dict[str, str]) -> QtSvg.QSvgRenderer:
     file = QtCore.QFile(f':/restim/{name}')
     file.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
     content = bytes(file.readAll()).decode()
-    for old, new in replace.items():
-        content = content.replace(f'>{old}<', f'>{new}<')
+    # all at once, because a new label can be the same as another old one
+    labels = '|'.join(map(re.escape, replace))
+    content = re.sub(f'>({labels})<', lambda m: f'>{replace[m[1]]}<', content)
     return QtSvg.QSvgRenderer(content.encode())
 
 
@@ -91,6 +93,10 @@ class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
         #     do stuff
         pass
 
+    @staticmethod
+    def load_stereo_file_diagram() -> QtSvg.QSvgRenderer:
+        return _load_svg('phase diagram foc.svg', {'A / neutral': 'A left', 'left': 'right', 'right': 'both'})
+
     def set_background(self, stereo=False, foc=False):
         if self.background_svg:
             self.scene.removeItem(self.background_svg)
@@ -100,7 +106,7 @@ class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
         else:
             self.background_svg = QtSvgWidgets.QGraphicsSvgItem(":/restim/phase diagram foc.svg")
             if self.stereo_file:
-                self.renderer = _load_svg('phase diagram foc.svg', {'A / neutral': 'A left', 'left': 'right', 'right': 'both'})
+                self.renderer = self.load_stereo_file_diagram()
                 self.background_svg.setSharedRenderer(self.renderer)
 
         self.scene.addItem(self.background_svg)

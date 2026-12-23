@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import re
 import time
 import unittest
 from unittest import mock
@@ -13,9 +14,9 @@ from window_test_case import TMP, WindowTestCase, app
 from device.focstim.constants_pb2 import AxisType
 from device.focstim.proto_device import FOCStimProtoDevice
 from qt_ui import settings
-from qt_ui.algorithm_factory import AlgorithmFactory
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
-from qt_ui.models.funscript_kit import FunscriptKitModel
+from qt_ui.presets import PresetStore
+from qt_ui.widgets import threephase_widget
 from stim_math import stereo_file
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
 from stim_math.stereo_pairs import StereoPairs
@@ -175,25 +176,14 @@ class TestSharedElectrode(unittest.TestCase):
         p = StereoPairs()
         p.set_source(StereoEnvelope(np.array([left] * 2), np.array([right] * 2), 1, None, None,
                                     np.array([phase] * 2)), 0)
-        p.set_shared(True, 0)
         return p
 
     def test_currents(self):
         for left, right, phase, common in ((1, 1, 0, 2), (1, 1, np.pi, 0), (1, 1, np.pi * 2 / 3, 1),
                                            (1, .5, np.pi, .5), (.6, .8, np.pi / 2, 1)):
             with self.subTest(left=left, right=right, phase=phase):
-                position, volume = self.pairs(left, right, phase).output(10)
-                self.assertLessEqual(volume, 1)
-                np.testing.assert_allclose(np.array(position) * volume, (left / 2, right / 2, common / 2, 0),
-                                           atol=1e-9)
-
-    def test_change_of_wiring_fades_in(self):
-        p = self.pairs(1, 1, 0)
-        p.set_shared(False, 100)
-        self.assertEqual(p.output(100)[1], 0)
-        self.assertEqual(p.output(103)[1], 1)
-        p.set_shared(False, 103)    # no change
-        self.assertEqual(p.output(103)[1], 1)
+                np.testing.assert_allclose(self.pairs(left, right, phase).shared_currents(10),
+                                           (left / 2, right / 2, common / 2), atol=1e-9)
 
     def test_waves_in_file(self):
         e = load_stereo_envelope(write('waves.wav', *waves(timeline(5))))
@@ -201,9 +191,8 @@ class TestSharedElectrode(unittest.TestCase):
         self.assertAlmostEqual(e.beat_range()[1], 3, delta=.05)
         p = StereoPairs()
         p.set_source(e, 0)
-        p.set_shared(True, 0)
         times = np.arange(5.5, 9.5, .005)
-        common = [p.output(t)[0][2] * p.output(t)[1] for t in times]
+        common = [p.shared_currents(t)[2] for t in times]
         # the audio is sampled in the center of the analysis window, 7.5 ms earlier
         expected = np.abs(np.cos(np.pi * 3 * (times - 5 - .005)))
         np.testing.assert_allclose(common, expected, atol=.06)
@@ -302,13 +291,11 @@ class TestIntegration(WindowTestCase):
     def setUp(self):
         super().setUp()
         self.use_device(DeviceType.FOCSTIM_FOUR_PHASE)
-        self.panel = self.window.tab_fourphase.stereo_pairs_widget
+        self.panel = self.window.page_file
         self.addCleanup(self.panel.set_file, '')
         self.window.comboBox_patternSelect.setCurrentText('audio file')
         self.window.doubleSpinBox_volume.setValue(50)
-        factory = AlgorithmFactory(self.window, FunscriptKitModel.load_from_settings(), self.window.page_media.model,
-                                   self.window.page_media.current_media_sync(),
-                                   self.window.page_media.current_media_sync(), load_funscripts=False)
+        factory = self.window.create_algorithm_factory()
         self.algorithm = factory.create_focstim_4phase_pulsebased(DeviceConfiguration.from_settings())
         time.sleep(0.05)    # axes take effect after 1/30 s
 
@@ -400,16 +387,12 @@ class TestIntegration(WindowTestCase):
         self.load_file(write('quiet left.wav', sine(t, .2), sine(t, .1) + (t > 1.5) * sine(t, .7)))
         shown = []
         self.window.motion_4.position_updated.connect(lambda *x: shown.append(x))
-        for shared in (False, True):
-            self.panel.shared.setChecked(shared)
-            start = time.time() + 10
-            self.panel.stereo_pairs.restart(start)
-            position, _ = self.output(start + 1)
-            with mock.patch('time.time', return_value=start + 1):
-                self.window.motion_4.timeout()
-            np.testing.assert_allclose(shown[-1], position)
-        self.assertEqual(shown[-1][3], 0)
-        self.panel.shared.setChecked(False)
+        start = time.time() + 10
+        self.panel.stereo_pairs.restart(start)
+        position, _ = self.output(start + 1)
+        with mock.patch('time.time', return_value=start + 1):
+            self.window.motion_4.timeout()
+        np.testing.assert_allclose(shown[-1], position)
 
     def test_silence_can_be_displayed(self):
         self.window.graphicsView_fourphase.set_electrode_intensities(0, 0, 0, 0)
@@ -438,25 +421,11 @@ class TestIntegration(WindowTestCase):
 
         self.load_file(os.path.join(TMP, 'tide.rstim'))
         self.assertIn('3.0 to 3.0 waves per second', self.panel.label_file.text())
-        self.panel.shared.setChecked(True)
-        self.addCleanup(self.panel.shared.setChecked, False)
+        stereo_pairs = self.panel.stereo_pairs
         start = time.time() + 10
-        self.panel.stereo_pairs.restart(start)
-        common = []
-        for x in np.arange(1, 2, .01):
-            position, amps = self.output(start + x)
-            self.assertEqual(position[3], 0)
-            np.testing.assert_allclose(position[0], position[1], atol=.03)
-            common.append(position[2] * amps)
+        stereo_pairs.restart(start)
+        common = [stereo_pairs.shared_currents(start + x)[2] for x in np.arange(1, 2, .01)]
         self.assertLess(min(common), .1 * max(common))
-
-    def test_old_preset_uses_separate_pairs(self):
-        self.save('old')
-        del self.widget.store.find('old').values['stereo_pairs/shared']
-        self.panel.shared.setChecked(True)
-        self.load('old')
-        self.assertFalse(self.panel.shared.isChecked())
-        self.assertFalse(self.panel.stereo_pairs.shared)
 
     def test_missing_file_gives_no_output(self):
         self.load_file(os.path.join(TMP, 'missing.wav'))
@@ -471,7 +440,7 @@ class TestIntegration(WindowTestCase):
             app.processEvents()
             time.sleep(.005)
         self.assertIsNone(self.panel.stereo_pairs.envelope)
-        self.assertEqual(self.panel.label_file.text(), 'constant level')
+        self.assertEqual(self.panel.label_file.text(), "No file. The pattern 'audio file' has a constant level.")
 
     def test_start_plays_from_the_beginning(self):
         self.panel.stereo_pairs.restart(0)
@@ -486,14 +455,12 @@ class TestIntegration(WindowTestCase):
         self.load_file(path)
         self.panel.balance.setValue(-20)
         self.panel.swap.setChecked(True)
-        self.panel.shared.setChecked(True)
         self.panel.alternate.setChecked(True)
         self.panel.alternate_frequency.setValue(3)
         self.save('pairs')
         self.panel.set_file('')
         self.panel.balance.setValue(40)
         self.panel.swap.setChecked(False)
-        self.panel.shared.setChecked(False)
         self.panel.alternate.setChecked(False)
         self.window.comboBox_patternSelect.setCurrentText('mouse')
         self.load('pairs')
@@ -503,7 +470,6 @@ class TestIntegration(WindowTestCase):
         self.assertIsNotNone(self.panel.stereo_pairs.envelope)
         self.assertEqual(self.panel.stereo_pairs.balance, -.2)
         self.assertTrue(self.panel.stereo_pairs.swap)
-        self.assertTrue(self.panel.stereo_pairs.shared)
         self.assertTrue(self.panel.stereo_pairs.alternate)
         self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
         self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
@@ -518,9 +484,7 @@ class TestThreephaseIntegration(WindowTestCase):
         self.stereo_pairs = self.window.motion_3.stereo_pairs
         self.addCleanup(self.stereo_pairs.set_source, None, 0)
         self.window.doubleSpinBox_volume.setValue(50)
-        factory = AlgorithmFactory(self.window, FunscriptKitModel.load_from_settings(), self.window.page_media.model,
-                                   self.window.page_media.current_media_sync(),
-                                   self.window.page_media.current_media_sync(), load_funscripts=False)
+        factory = self.window.create_algorithm_factory()
         self.algorithm = factory.create_focstim_3phase_pulsebased(DeviceConfiguration.from_settings())
         time.sleep(.05)
 
@@ -554,6 +518,12 @@ class TestThreephaseIntegration(WindowTestCase):
         self.assertEqual(axes, {AxisType.AXIS_POSITION_ALPHA, AxisType.AXIS_POSITION_BETA,
                                 AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS})
 
+    def test_diagram_labels(self):
+        with mock.patch.object(threephase_widget.QtSvg, 'QSvgRenderer') as renderer:
+            threephase_widget.ThreephaseWidgetBase.load_stereo_file_diagram()
+        svg = renderer.call_args.args[0].decode()
+        self.assertEqual(re.findall(r'>([^<>]*[A-Za-z][^<>]*)</tspan>', svg), ['A left', 'C', 'B', 'right', 'both'])
+
     def test_other_patterns_are_not_affected(self):
         self.stereo_pairs.muted = True
         self.addCleanup(setattr, self.stereo_pairs, 'muted', False)
@@ -569,6 +539,99 @@ class TestThreephaseIntegration(WindowTestCase):
                 (DeviceType.FOCSTIM_FOUR_PHASE, WaveformType.PULSE_BASED, True)):
             self.use_device(device, waveform)
             self.assertEqual(self.window.comboBox_patternSelect.findText('audio file') != -1, available)
+
+
+class TestMode(WindowTestCase):
+    """Switch between three-phase and four-phase"""
+    THREE = DeviceType.FOCSTIM_THREE_PHASE
+    FOUR = DeviceType.FOCSTIM_FOUR_PHASE
+
+    def setUp(self):
+        super().setUp()
+        self.use_device(self.FOUR, amps=.17)
+        self.page = self.window.page_file
+
+    def checked(self):
+        return [d for d, button in self.page.mode_buttons.items() if button.isChecked()]
+
+    def test_switch(self):
+        self.assertEqual(self.checked(), [self.FOUR])
+        self.window.comboBox_patternSelect.setCurrentText('audio file')
+        self.window.tab_fourphase.b_power.setValue(-3)
+        device = mock.Mock()
+        self.window.output_device = device
+        self.page.mode_buttons[self.THREE].click()
+
+        device.stop.assert_called_once()
+        self.assertIsNone(self.window.output_device)
+        config = DeviceConfiguration.from_settings()
+        self.assertEqual(config, DeviceConfiguration(self.THREE, WaveformType.PULSE_BASED, 500, 1000, .17))
+        self.assertEqual(self.checked(), [self.THREE])
+        self.assertIn('C = both', self.page.label_mode.text())
+        tabs = self.window.tabWidget
+        self.assertTrue(tabs.isTabVisible(tabs.indexOf(self.window.tab_threephase)))
+        self.assertFalse(tabs.isTabVisible(tabs.indexOf(self.window.tab_fourphase)))
+        self.assertEqual(self.window.comboBox_patternSelect.currentText(), 'audio file')
+        self.assertIsNotNone(self.window.motion_3.active_stereo_pairs())
+        self.assertTrue(self.window.graphicsView_threephase.stereo_file)
+
+        self.page.mode_buttons[self.FOUR].click()
+        self.assertEqual(DeviceConfiguration.from_settings().device_type, self.FOUR)
+        self.assertEqual(self.window.tab_fourphase.b_power.value(), -3)
+        self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
+
+    def test_current_mode_does_nothing(self):
+        self.window.output_device = mock.Mock()
+        self.page.mode_buttons[self.FOUR].click()
+        self.assertIsNotNone(self.window.output_device)
+        self.window.output_device = None
+        self.assertEqual(self.checked(), [self.FOUR])
+
+    def test_other_devices(self):
+        for device, waveform in ((DeviceType.AUDIO_THREE_PHASE, WaveformType.PULSE_BASED),
+                                 (self.THREE, WaveformType.A_B_TESTING)):
+            self.use_device(device, waveform)
+            self.assertEqual(self.checked(), [])
+            self.assertFalse(any(b.isEnabled() for b in self.page.mode_buttons.values()))
+        self.use_device(self.THREE)
+        self.assertEqual(self.checked(), [self.THREE])
+
+    def test_preset_for_the_other_mode(self):
+        self.save('four')
+        self.page.mode_buttons[self.THREE].click()
+        questions = []
+        self.widget.confirm = lambda text: questions.append(text)   # no
+        self.load('four')
+        self.assertEqual(DeviceConfiguration.from_settings().device_type, self.THREE)
+        self.widget.confirm = lambda text: True
+        self.load('four')
+        self.assertEqual(DeviceConfiguration.from_settings().device_type, self.FOUR)
+        self.assertIn('Switch from 3-phase to 4-phase', questions[0])
+        self.assertEqual(self.errors, [])
+
+    def test_old_presets(self):
+        self.save('pairs')
+        with open('presets.json') as f:
+            data = json.load(f)
+        data['presets'][0]['pattern'] = 'stereo pairs AB / CD'
+        data['presets'][0]['values']['stereo_pairs/shared'] = False
+        data['presets'].append(json.loads(json.dumps(data['presets'][0])))
+        data['presets'][1]['name'] = 'shared'
+        data['presets'][1]['values']['stereo_pairs/shared'] = True
+        with open('presets.json', 'w') as f:
+            json.dump(data, f)
+        store = PresetStore()
+        self.widget.store = store
+        self.widget.refresh()
+        self.assertEqual(store.find('pairs').device_type, self.FOUR.value)
+
+        self.window.tab_threephase.neutral.setValue(5)
+        self.load('shared')
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.widget.label.text(), "Loaded 'shared'.")
+        self.assertEqual(DeviceConfiguration.from_settings().device_type, self.THREE)
+        self.assertEqual(self.window.tab_threephase.neutral.value(), 0)
+        self.assertEqual(self.window.comboBox_patternSelect.currentText(), 'audio file')
 
 
 if __name__ == '__main__':

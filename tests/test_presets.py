@@ -181,7 +181,7 @@ class TestSafety(WindowTestCase):
     def test_other_device_is_refused(self):
         self.window.tab_pulse_settings.carrier.setValue(800)
         self.save('a')
-        self.use_device(DeviceType.FOCSTIM_FOUR_PHASE)
+        self.use_device(DeviceType.AUDIO_THREE_PHASE)
         self.window.tab_pulse_settings.carrier.setValue(600)
         self.load('a')
         self.assertEqual(len(self.errors), 1)
