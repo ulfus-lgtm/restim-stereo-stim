@@ -92,13 +92,13 @@ class StereoPairs:
 
     def output_threephase(self, at_time: float) -> tuple[float, float, float]:
         """
-        For devices with three electrodes: A is left, B is right, C is shared.
+        For devices with three electrodes: A is left, B is shared, C is right.
         Returns alpha and beta [-1, 1], and the volume [0, 1]
         """
-        currents = self.shared_currents(at_time)
-        volume = max(currents)
+        left, right, shared = self.shared_currents(at_time)
+        volume = max(left, right, shared)
         if volume > 0.001:
-            self._last_position_threephase = currents_to_position(*currents)
+            self._last_position_threephase = currents_to_position(left, shared, right)
         else:
             volume = 0.0
         return *self._last_position_threephase, volume

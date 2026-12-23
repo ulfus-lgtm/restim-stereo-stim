@@ -26,7 +26,7 @@ MODES = {
     DeviceType.FOCSTIM_FOUR_PHASE: '4-phase',
 }
 WIRING = {
-    DeviceType.FOCSTIM_THREE_PHASE: 'Electrode A = left, B = right, C = both. D is not used.',
+    DeviceType.FOCSTIM_THREE_PHASE: 'Electrode A = left, B = both, C = right. D is not used.',
     DeviceType.FOCSTIM_FOUR_PHASE: 'Electrodes A and B = left, C and D = right.',
 }
 

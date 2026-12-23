@@ -162,7 +162,7 @@ def _upgrade(preset: Preset) -> Preset:
     """Convert presets from older versions"""
     preset.pattern = RENAMED_PATTERNS.get(preset.pattern, preset.pattern)
     if preset.values.pop(OLD_SHARED_ELECTRODE, False) is True and preset.device_type == DeviceType.FOCSTIM_FOUR_PHASE.value:
-        # The electrodes are used in the same way: A is left, B is right, C is both. Start without calibration.
+        # Also one electrode for left, one for right and one for both. Start without calibration.
         preset.device_type = DeviceType.FOCSTIM_THREE_PHASE.value
         for setting in TAB_SETTINGS['tab_fourphase']:
             preset.values.pop(setting.key, None)

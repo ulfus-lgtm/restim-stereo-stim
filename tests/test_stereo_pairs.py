@@ -225,7 +225,7 @@ class TestThreephase(unittest.TestCase):
                     p = StereoPairs()
                     p.set_source(StereoEnvelope(np.full(9, left), np.full(9, right), 1, 800, 800, np.full(9, phase)), 0)
                     alpha, beta, volume = p.output_threephase(5)
-                    expected = np.array((left, right, abs(left + right * np.exp(1j * phase)))) / 2
+                    expected = np.array((left, abs(left + right * np.exp(1j * phase)), right)) / 2
                     self.assertLessEqual(volume, 1)
                     self.assertLessEqual(np.hypot(alpha, beta), 1 + 1e-9)
                     np.testing.assert_allclose(position_to_currents(alpha, beta) * volume, expected, atol=1e-6)
@@ -479,7 +479,7 @@ class TestThreephaseIntegration(WindowTestCase):
         self.window.comboBox_patternSelect.setCurrentText('audio file')
         self.stereo_pairs.set_source(StereoEnvelope(np.full(9, .8), np.full(9, .2), 1, 800, 800, np.full(9, np.pi)), 0)
         alpha, beta, amps = self.output(time.time() + 1)
-        np.testing.assert_allclose(position_to_currents(alpha, beta) * amps / full, (.4, .1, .3), atol=1e-6)
+        np.testing.assert_allclose(position_to_currents(alpha, beta) * amps / full, (.4, .3, .1), atol=1e-6)
 
         shown = []
         self.window.motion_3.position_updated.connect(lambda *x: shown.append(x))
@@ -496,7 +496,7 @@ class TestThreephaseIntegration(WindowTestCase):
         with mock.patch.object(threephase_widget.QtSvg, 'QSvgRenderer') as renderer:
             threephase_widget.ThreephaseWidgetBase.load_stereo_file_diagram()
         svg = renderer.call_args.args[0].decode()
-        self.assertEqual(re.findall(r'>([^<>]*[A-Za-z][^<>]*)</tspan>', svg), ['A left', 'C', 'B', 'right', 'both'])
+        self.assertEqual(re.findall(r'>([^<>]*[A-Za-z][^<>]*)</tspan>', svg), ['A left', 'C', 'B', 'both', 'right'])
 
     def test_other_patterns_are_not_affected(self):
         self.stereo_pairs.muted = True
@@ -543,7 +543,7 @@ class TestMode(WindowTestCase):
         config = DeviceConfiguration.from_settings()
         self.assertEqual(config, DeviceConfiguration(self.THREE, WaveformType.PULSE_BASED, 500, 1000, .17))
         self.assertEqual(self.checked(), [self.THREE])
-        self.assertIn('C = both', self.page.label_mode.text())
+        self.assertIn('B = both, C = right', self.page.label_mode.text())
         tabs = self.window.tabWidget
         self.assertTrue(tabs.isTabVisible(tabs.indexOf(self.window.tab_threephase)))
         self.assertFalse(tabs.isTabVisible(tabs.indexOf(self.window.tab_fourphase)))

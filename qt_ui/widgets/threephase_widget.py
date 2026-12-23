@@ -95,7 +95,7 @@ class ThreephaseWidgetBase(QtWidgets.QGraphicsView):
 
     @staticmethod
     def load_stereo_file_diagram() -> QtSvg.QSvgRenderer:
-        return _load_svg('phase diagram foc.svg', {'A / neutral': 'A left', 'left': 'right', 'right': 'both'})
+        return _load_svg('phase diagram foc.svg', {'A / neutral': 'A left', 'left': 'both'})
 
     def set_background(self, stereo=False, foc=False):
         if self.background_svg:
