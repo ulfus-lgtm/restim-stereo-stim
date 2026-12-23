@@ -60,6 +60,8 @@ class StereoPairsWidget(QGroupBox):
         self.label_file.setTextFormat(Qt.TextFormat.PlainText)
         self.label_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
+        self.swap = QCheckBox('swap channels (AB = right, CD = left)')
+
         self.balance_slider = QSlider(Qt.Orientation.Horizontal, minimum=-100, maximum=100)
         self.balance_slider.setToolTip('Left: weaker CD, right: weaker AB.\nNever makes a side stronger.')
         self.balance = QSpinBox(minimum=-100, maximum=100)
@@ -88,6 +90,7 @@ class StereoPairsWidget(QGroupBox):
         layout.addRow(self.label_pattern)
         layout.addRow('source', row(self.button_file, self.button_constant))
         layout.addRow('', self.label_file)
+        layout.addRow('', self.swap)
         layout.addRow('balance', row(self.balance_slider, self.balance, self.balance_reset))
         layout.addRow(row(self.alternate, self.alternate_frequency))
         layout.addRow('level', row(QLabel('AB'), self.level_left, QLabel('CD'), self.level_right))
@@ -98,6 +101,7 @@ class StereoPairsWidget(QGroupBox):
         self.balance.valueChanged.connect(self.balance_slider.setValue)
         self.balance.valueChanged.connect(self.controls_changed)
         self.balance_reset.clicked.connect(lambda: self.balance.setValue(0))
+        self.swap.toggled.connect(self.controls_changed)
         self.alternate.toggled.connect(self.controls_changed)
         self.alternate_frequency.valueChanged.connect(self.controls_changed)
 
@@ -109,6 +113,7 @@ class StereoPairsWidget(QGroupBox):
         self.load_settings()
 
     def controls_changed(self, _=None):
+        self.stereo_pairs.swap = self.swap.isChecked()
         self.stereo_pairs.balance = self.balance.value() / 100
         self.stereo_pairs.alternate = self.alternate.isChecked()
         self.stereo_pairs.alternate_frequency = self.alternate_frequency.value()
@@ -168,6 +173,7 @@ class StereoPairsWidget(QGroupBox):
             self.level_right.setValue(round(right * 100))
 
     def load_settings(self):
+        self.swap.setChecked(settings.stereo_pairs_swap.get())
         self.balance.setValue(round(settings.stereo_pairs_balance.get()))
         self.alternate.setChecked(settings.stereo_pairs_alternate.get())
         self.alternate_frequency.setValue(settings.stereo_pairs_alternate_frequency.get())
@@ -175,6 +181,7 @@ class StereoPairsWidget(QGroupBox):
         self.set_file(settings.stereo_pairs_file.get())
 
     def save_settings(self):
+        settings.stereo_pairs_swap.set(self.swap.isChecked())
         settings.stereo_pairs_balance.set(float(self.balance.value()))
         settings.stereo_pairs_alternate.set(self.alternate.isChecked())
         settings.stereo_pairs_alternate_frequency.set(self.alternate_frequency.value())

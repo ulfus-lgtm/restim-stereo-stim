@@ -90,6 +90,7 @@ TAB_SETTINGS = {
         settings.fourphase_calibration_d,
         settings.fourphase_calibration_center_reduction,
         settings.stereo_pairs_file,
+        settings.stereo_pairs_swap,
         settings.stereo_pairs_balance,
         settings.stereo_pairs_alternate,
         settings.stereo_pairs_alternate_frequency,

@@ -127,6 +127,14 @@ class TestStereoPairs(unittest.TestCase):
         self.assertAlmostEqual(volume, .4)
         np.testing.assert_allclose(position, (1, 1, .5, .5))
 
+    def test_swap_exchanges_the_channels_but_not_the_balance(self):
+        p = StereoPairs()
+        p.set_source(StereoEnvelope(np.array([.4, .4]), np.array([.2, .2]), 1, None, None), 0)
+        p.swap = True
+        self.assertEqual(p.levels(10), (.2, .4))
+        p.balance = -.5     # still weakens CD
+        self.assertEqual(p.levels(10), (.2, .2))
+
     def test_alternate_never_overlaps(self):
         p = StereoPairs()
         p.alternate = True
@@ -281,11 +289,13 @@ class TestIntegration(WindowTestCase):
         path = write('preset.wav', sine(t), sine(t, .5))
         self.load_file(path)
         self.panel.balance.setValue(-20)
+        self.panel.swap.setChecked(True)
         self.panel.alternate.setChecked(True)
         self.panel.alternate_frequency.setValue(3)
         self.save('pairs')
         self.panel.set_file('')
         self.panel.balance.setValue(40)
+        self.panel.swap.setChecked(False)
         self.panel.alternate.setChecked(False)
         self.window.comboBox_patternSelect.setCurrentText('mouse')
         self.load('pairs')
@@ -294,6 +304,7 @@ class TestIntegration(WindowTestCase):
         self.assertEqual(self.panel.path, path)
         self.assertIsNotNone(self.panel.stereo_pairs.envelope)
         self.assertEqual(self.panel.stereo_pairs.balance, -.2)
+        self.assertTrue(self.panel.stereo_pairs.swap)
         self.assertTrue(self.panel.stereo_pairs.alternate)
         self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
         self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())

@@ -22,6 +22,7 @@ class StereoPairs:
         self.envelope: StereoEnvelope | None = None     # None: constant level
         self.muted = False      # no output, used while there is no usable file
         self._fade_in_time = -float('inf')
+        self.swap = False       # AB is the right channel of the file, CD the left
         self.balance = 0.0      # -1: only left, 0: equal, 1: only right
         self.alternate = False
         self.alternate_frequency = 5.0  # Hz
@@ -52,7 +53,7 @@ class StereoPairs:
         return self._start_position + (at_time - self._start_time) * self._speed
 
     def levels(self, at_time: float) -> tuple[float, float]:
-        """Level of the left and right side, [0, 1]"""
+        """Level of the left (AB) and right (CD) side, [0, 1]"""
         if self.muted:
             return 0.0, 0.0
 
@@ -62,6 +63,8 @@ class StereoPairs:
 
         if self.envelope is not None:
             envelope_left, envelope_right = self.envelope.levels(self.position(at_time))
+            if self.swap:
+                envelope_left, envelope_right = envelope_right, envelope_left
             left *= envelope_left
             right *= envelope_right
 
