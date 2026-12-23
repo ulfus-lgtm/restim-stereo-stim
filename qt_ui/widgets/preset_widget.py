@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt
+import os
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QGroupBox, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy
 )
@@ -6,6 +8,7 @@ from PySide6.QtWidgets import (
 from qt_ui import file_page, presets, settings
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.presets import Preset, PresetError, PresetStore
+from stim_math.stereo_envelope import StereoEnvelope
 
 MAX_MESSAGE_LINES = 4
 
@@ -13,9 +16,12 @@ MAX_MESSAGE_LINES = 4
 class PresetWidget(QGroupBox):
     """Save the current settings under a name, and load them again."""
 
-    def __init__(self, window, store: PresetStore = None):
+    changed = Signal(str)   # presets or selection changed by the user, with the name of the selected preset
+
+    def __init__(self, window, store: PresetStore = None, show_file_name=False):
         super().__init__('Presets', window)
         self.window_ = window
+        self.show_file_name = show_file_name
         self.store = store or PresetStore()
 
         self.combobox = QComboBox(self)
@@ -56,9 +62,19 @@ class PresetWidget(QGroupBox):
         self.action_rename.triggered.connect(lambda: self.guard(self.rename))
         self.action_delete.triggered.connect(lambda: self.guard(self.delete))
         self.combobox.currentIndexChanged.connect(self.selection_changed)
+        self.combobox.currentIndexChanged.connect(lambda _: self.changed.emit(self.combobox.currentText()))
 
-        self.refresh()
-        self.set_message(self.store.warning)
+        self.set_store(self.store)
+
+    def set_store(self, store: PresetStore):
+        self.store = store
+        name = os.path.basename(store.audio_path)
+        if not name:
+            self.setTitle('Presets')
+        else:
+            self.setTitle(f'Presets for {name}' if self.show_file_name else 'Presets for this file')
+        self.refresh(store.last_used)
+        self.set_message(store.warning)
 
     # user interaction, replaced in tests
 
@@ -96,8 +112,13 @@ class PresetWidget(QGroupBox):
 
     def load(self):
         preset = self.selected()
-        if preset is None:
-            return
+        if preset is not None:
+            self.load_preset(preset)
+
+    def load_preset(self, preset: Preset):
+        audio_file = presets.audio_file_of(preset)
+        if audio_file and not self.store.audio_path:
+            raise PresetError(f"'{preset.name}' belongs to this file, which is missing:\n{audio_file}")
         if not self.select_mode(preset):
             return
         config = DeviceConfiguration.from_settings()
@@ -113,7 +134,21 @@ class PresetWidget(QGroupBox):
         notes = presets.apply(self.window_, preset, restore_limit)
         if not restore_limit:
             notes.insert(0, f'current limit kept at {config.waveform_amplitude_amps * 1000:.0f} mA')
+        self.store.set_last_used(preset.name)
+        self.refresh(preset.name)
+        self.changed.emit(preset.name)
         self.set_message(f"Loaded '{preset.name}'.", notes)
+
+    def set_up(self, envelope: StereoEnvelope):
+        """Choose the settings for a new file, and save them."""
+        name = os.path.splitext(os.path.basename(self.store.audio_path))[0]
+        new, notes = presets.set_up_for_file(self.window_, envelope, name)
+        self.store.last_used = name
+        self.store.add(new)
+        settings.get_settings_instance().sync()
+        self.refresh(name)
+        self.changed.emit(name)
+        self.set_message('New file: saved two presets.', ([self.store.warning] if self.store.warning else []) + notes)
 
     def select_mode(self, preset: Preset) -> bool:
         """Offer to switch between three-phase and four-phase. Returns False to cancel."""
@@ -159,6 +194,7 @@ class PresetWidget(QGroupBox):
         name = self.validated_name(name)
         self.store.rename(preset.name, name)
         self.refresh(name)
+        self.changed.emit(name)
         self.set_message(f"Renamed to '{name}'.")
 
     def delete(self):
@@ -166,14 +202,18 @@ class PresetWidget(QGroupBox):
         if preset and self.confirm(f"Delete preset '{preset.name}'?"):
             self.store.delete(preset.name)
             self.refresh()
+            self.changed.emit(self.combobox.currentText())
             self.set_message(f"Deleted '{preset.name}'.")
 
     # helpers
 
     def save_as(self, name):
-        self.store.save(presets.capture(self.window_, name))
+        preset = presets.capture(self.window_, name)
+        self.store.last_used = name
+        self.store.save(preset)
         settings.get_settings_instance().sync()
         self.refresh(name)
+        self.changed.emit(name)
         self.set_message(f"Saved '{name}'.")
 
     @staticmethod
@@ -228,7 +268,9 @@ class PresetWidget(QGroupBox):
 
     @staticmethod
     def describe(preset: Preset) -> str:
-        lines = [preset.name, f"saved: {preset.saved_at.replace('T', ' ')}", f'volume: {preset.volume:g}%']
+        mode = file_page.MODES.get(DeviceType(preset.device_type))
+        lines = [preset.name] + ([f'mode: {mode}'] if mode else [])
+        lines += [f"saved: {preset.saved_at.replace('T', ' ')}", f'volume: {preset.volume:g}%']
         if preset.current_limit_amps is not None:
             lines.append(f'current limit: {preset.current_limit_amps * 1000:.0f} mA')
         for label, setting, unit in (
@@ -240,6 +282,6 @@ class PresetWidget(QGroupBox):
             if setting.key in preset.values:
                 lines.append(f'{label}: {preset.values[setting.key]} {unit}')
         lines.append(f'pattern: {preset.pattern}')
-        if preset.values.get(settings.stereo_pairs_file.key):
-            lines.append(f'stereo file: {preset.values[settings.stereo_pairs_file.key]}')
+        if preset.values.get(settings.stereo_pairs_swap.key):
+            lines.append('left and right swapped')
         return '\n'.join(lines)

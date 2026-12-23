@@ -99,13 +99,16 @@ def _size(path: str) -> str:
 class FilePage(QWidget):
     """Play a stereostim audio file, and select how the electrodes are used."""
 
-    file_changing = Signal()        # stop the signal
-    mode_selected = Signal(object)  # DeviceType
+    file_changing = Signal()            # stop the signal
+    file_selected = Signal(str)         # path, or empty
+    file_opened = Signal(str, object)   # path, StereoEnvelope. Only for files that the user opened
+    mode_selected = Signal(object)      # DeviceType
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.stereo_pairs = StereoPairs()
         self.path = ''
+        self.opened_by_user = False
         self.loader = EnvelopeLoader(self)
         self.loader.finished.connect(self.file_loaded)
         self.converter = Converter(self)
@@ -198,6 +201,7 @@ class FilePage(QWidget):
         self.level_timer.start()
 
         self.load_settings()
+        self.load_last_file()
         self.refresh_mode()
 
     def refresh_mode(self):
@@ -221,6 +225,11 @@ class FilePage(QWidget):
         """Used when the user selects a file. An empty path closes the file."""
         self.file_changing.emit()
         self.set_file(path)
+        self.opened_by_user = True
+        self.file_selected.emit(path)
+
+    def add_presets(self, widget: QWidget):
+        self.layout().insertWidget(self.layout().count() - 1, widget)
 
     def choose_file(self):
         dialog = FileDialog(self)
@@ -263,6 +272,7 @@ class FilePage(QWidget):
     def set_file(self, path: str):
         """There is no output until the file is loaded. Without a file, the level is constant."""
         self.path = path
+        self.opened_by_user = False
         self.button_close.setEnabled(bool(path))
         if path:
             self.stereo_pairs.muted = True
@@ -279,6 +289,9 @@ class FilePage(QWidget):
         if isinstance(result, StereoEnvelope):
             self.stereo_pairs.set_source(result, time.time())
             self.label_file.setText(f'{name}\n{self.describe(result)}')
+            if self.opened_by_user:
+                self.opened_by_user = False
+                self.file_opened.emit(path, result)
         else:
             logger.error(f'{path}: {result}')
             self.label_file.setText(f'{name}: {result}\nThere is no output.')
@@ -312,11 +325,14 @@ class FilePage(QWidget):
             self.level_right.setValue(round(right * 100))
 
     def load_settings(self):
+        """Everything except the file, which is loaded once with load_last_file()"""
         self.swap.setChecked(settings.stereo_pairs_swap.get())
         self.balance.setValue(round(settings.stereo_pairs_balance.get()))
         self.alternate.setChecked(settings.stereo_pairs_alternate.get())
         self.alternate_frequency.setValue(settings.stereo_pairs_alternate_frequency.get())
         self.controls_changed()
+
+    def load_last_file(self):
         self.set_file(settings.stereo_pairs_file.get())
 
     def save_settings(self):

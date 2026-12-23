@@ -11,9 +11,12 @@ import logging
 import math
 import os
 import re
+import shutil
 from dataclasses import asdict, dataclass, field
 
 from qt_ui import file_page, settings
+from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
+from stim_math.stereo_envelope import StereoEnvelope
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from stim_math.limits import WaveformAmpltiudeFOC
 
@@ -83,8 +86,7 @@ TAB_SETTINGS = {
         settings.threephase_map_to_edge_length,
         settings.threephase_map_to_edge_invert,
     ],
-    'page_file': [
-        settings.stereo_pairs_file,
+    'page_file': [      # the file itself is not listed, because every file has its own presets
         settings.stereo_pairs_swap,
         settings.stereo_pairs_balance,
         settings.stereo_pairs_alternate,
@@ -104,7 +106,7 @@ TAB_SETTINGS = {
 # Before files could be played in three-phase mode, this option did the same with a four-phase device.
 OLD_SHARED_ELECTRODE = 'stereo_pairs/shared'
 
-RENAMED_PATTERNS = {'stereo pairs AB / CD': 'audio file'}
+RENAMED_PATTERNS = {'stereo pairs AB / CD': PATTERN_NAME}
 
 
 class PresetError(Exception):
@@ -170,11 +172,25 @@ def _upgrade(preset: Preset) -> Preset:
 
 
 class PresetStore:
-    def __init__(self, path=None):
+    """
+    The presets for an audio file are stored next to it, so they stay together when the folder is moved.
+    An audio file and its converted version have the same presets.
+    General presets, for when no file is open, are in the working directory.
+    """
+    def __init__(self, path=None, audio_path=''):
+        self.audio_path = audio_path
         self.path = path or os.path.join(os.getcwd(), 'presets.json')
+        self.last_used = ''
         self.presets: list[Preset] = []
         self.warning = ''
         self._load()
+
+    @staticmethod
+    def for_audio_file(audio_path: str) -> 'PresetStore':
+        """An empty path returns the general presets"""
+        if not audio_path:
+            return PresetStore()
+        return PresetStore(os.path.splitext(audio_path)[0] + '.presets.json', audio_path)
 
     def _load(self):
         try:
@@ -183,6 +199,7 @@ class PresetStore:
             if data['format'] != FILE_FORMAT:
                 raise ValueError(f"unknown file format {data['format']}")
             self.presets = [_upgrade(Preset.from_dict(d)) for d in data['presets']]
+            self.last_used = str(data.get('last_used', ''))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
@@ -196,7 +213,7 @@ class PresetStore:
                 self.warning = 'Presets could not be read.'
 
     def _write(self, presets: list[Preset]):
-        data = {'format': FILE_FORMAT, 'presets': [asdict(p) for p in presets]}
+        data = {'format': FILE_FORMAT, 'last_used': self.last_used, 'presets': [asdict(p) for p in presets]}
         tmp = self.path + '.tmp'
         try:
             with open(tmp, 'w', encoding='utf-8') as f:
@@ -206,6 +223,22 @@ class PresetStore:
             logger.error(f'cannot write {self.path}: {e!r}')
             raise PresetError(f'Could not write {self.path}:\n{e}')
         self.presets = presets
+
+    def add(self, presets: list[Preset]):
+        """Add presets with new names"""
+        self._write(self.presets + presets)
+
+    def set_last_used(self, name: str):
+        if name == self.last_used:
+            return
+        self.last_used = name
+        try:
+            self._write(self.presets)
+        except PresetError:
+            pass    # not important enough to bother the user, and it is in the log
+
+    def last_used_preset(self) -> Preset | None:
+        return self.find(self.last_used) or (self.presets[0] if self.presets else None)
 
     def names(self) -> list[str]:
         return [p.name for p in self.presets]
@@ -235,6 +268,8 @@ class PresetStore:
         if other and other is not existing:
             raise PresetError(f"There already is a preset named '{other.name}'.")
         renamed = Preset(**{**asdict(existing), 'name': new_name})
+        if self.last_used == existing.name:
+            self.last_used = new_name
         self._write([renamed if p is existing else p for p in self.presets])
 
     def suggest_name(self, based_on: str = '') -> str:
@@ -248,6 +283,49 @@ class PresetStore:
         while self.find(template.format(base=base, n=number)):
             number += 1
         return template.format(base=base, n=number)
+
+
+def audio_file_of(preset: Preset) -> str:
+    """Before every file had its own presets, the file was one of the settings."""
+    path = preset.values.get(settings.stereo_pairs_file.key, '')
+    return path if isinstance(path, str) else ''
+
+
+def move_presets_to_files(store: PresetStore):
+    """
+    Move general presets that belong to an audio file to the presets of that file.
+    They stay where they are if the audio file is missing, or if its presets can't be saved.
+    """
+    files = {}
+    for preset in store.presets:
+        path = audio_file_of(preset)
+        if path and os.path.exists(path):
+            files.setdefault(path, []).append(preset)
+    if not files:
+        return
+
+    try:
+        backup = store.path + '.before-files'
+        if not os.path.exists(backup):
+            shutil.copy2(store.path, backup)
+
+        for path, presets in files.items():
+            file_store = PresetStore.for_audio_file(path)
+            moved = []
+            for preset in presets:
+                values = {k: v for k, v in preset.values.items() if k != settings.stereo_pairs_file.key}
+                new = Preset(**{**asdict(preset), 'values': values})
+                if new in file_store.presets:
+                    continue    # moved before, but it could not be removed here
+                taken = {p.name.casefold() for p in file_store.presets + moved}
+                while new.name.casefold() in taken:
+                    new.name += ' (moved)'
+                moved.append(new)
+            file_store.add(moved)
+            store._write([p for p in store.presets if p not in presets])
+            logger.info(f'moved {len(presets)} presets to {file_store.path}')
+    except (PresetError, OSError) as e:
+        logger.error(f'cannot move presets: {e}')
 
 
 def check_device_supported(config: DeviceConfiguration):
@@ -307,6 +385,44 @@ def clamped_current_limit(preset: Preset) -> float | None:
     if preset.current_limit_amps is None:
         return None
     return min(max(preset.current_limit_amps, WaveformAmpltiudeFOC.min), WaveformAmpltiudeFOC.max)
+
+
+def set_up_for_file(window, envelope: StereoEnvelope, name: str) -> tuple[list[Preset], list[str]]:
+    """
+    Choose settings that imitate a stereostim box with this file. Returns two presets, one of them
+    with left and right swapped, and notes for the user. The first preset is active.
+    """
+    preset = capture(window, name)
+    preset.pattern = PATTERN_NAME
+    preset.pattern_velocity = 1.0
+    # it is not known yet how strong the file feels
+    preset.volume = min(preset.volume, settings.volume_default_level.get())
+
+    values = {
+        settings.pulse_frequency: 200.0,    # with burst gap: 5 ms pause
+        settings.burst_gap_enable: True,
+        settings.pulse_width: 8.0,
+        settings.pulse_rise_time: 2.0,
+        settings.pulse_interval_random: 0.0,
+        settings.stereo_pairs_swap: False,
+        settings.stereo_pairs_balance: 0.0,
+        settings.stereo_pairs_alternate: False,
+    }
+    carriers = [c for c in (envelope.carrier_left, envelope.carrier_right) if c is not None]
+    if carriers:
+        values[settings.pulse_carrier_frequency] = float(round(sum(carriers) / len(carriers)))
+    if preset.device_type == DeviceType.FOCSTIM_THREE_PHASE.value:
+        # Calibration for other patterns can make the electrode for both channels so weak that nothing is left of them
+        for setting in (settings.threephase_calibration_neutral, settings.threephase_calibration_right,
+                        settings.threephase_calibration_center):
+            values[setting] = setting.default_value
+    preset.values.update({setting.key: value for setting, value in values.items()})
+
+    notes = apply(window, preset)
+    preset = capture(window, name)      # with the values that the controls accepted
+    swapped = Preset(**{**asdict(preset), 'name': f'{name} swapped'})
+    swapped.values[settings.stereo_pairs_swap.key] = True
+    return [preset, swapped], notes
 
 
 def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:

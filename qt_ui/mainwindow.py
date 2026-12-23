@@ -14,6 +14,7 @@ import logging
 
 from net.media_source.internal import Internal
 from qt_ui.algorithm_factory import AlgorithmFactory
+from qt_ui.file_page import WIRING, active_mode
 from qt_ui.main_window_ui import Ui_MainWindow
 import qt_ui.patterns.threephase_patterns
 import qt_ui.patterns.fourphase_patterns
@@ -37,8 +38,11 @@ from qt_ui.models.script_mapping import ScriptMappingModel
 from device.focstim.proto_device import FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_HZ
 from device.neostim.neostim_device import NeoStim
 from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
+from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
+from qt_ui.presets import PresetError, PresetStore, move_presets_to_files
 from qt_ui.widgets.preset_widget import PresetWidget
 from stim_math.axis import create_temporal_axis
+from stim_math.stereo_envelope import StereoEnvelope
 
 
 import sounddevice as sd
@@ -258,8 +262,19 @@ class Window(QMainWindow, Ui_MainWindow):
 
         self.refresh_device_type()
 
-        self.preset_widget = PresetWidget(self)
+        # The same presets are shown next to the controls and on the file page
+        move_presets_to_files(PresetStore())
+        store = PresetStore.for_audio_file(self.page_file.path)
+        self.preset_widget = PresetWidget(self, store)
         self.verticalLayout.insertWidget(self.verticalLayout.indexOf(self.groupBox_pattern) + 1, self.preset_widget)
+        self.file_preset_widget = PresetWidget(self, store, show_file_name=True)
+        self.page_file.add_presets(self.file_preset_widget)
+        self.preset_widget.changed.connect(self.file_preset_widget.refresh)
+        self.file_preset_widget.changed.connect(self.preset_widget.refresh)
+        self.page_file.file_selected.connect(self.file_selected)
+        self.page_file.file_opened.connect(self.file_opened)
+        if self.page_file.path:
+            self.select_pattern(PATTERN_NAME)
 
         config = DeviceConfiguration.from_settings()
         if config.device_type == DeviceType.NONE:
@@ -464,6 +479,40 @@ class Window(QMainWindow, Ui_MainWindow):
         self.page_file.refresh_mode()
         self.refresh_pattern_combobox()
         self.foc_device_stats.reset_utilization()
+
+    def select_pattern(self, name: str):
+        index = self.comboBox_patternSelect.findText(name)
+        if index != -1:
+            self.comboBox_patternSelect.setCurrentIndex(index)
+
+    def file_selected(self, path: str):
+        """The user opened another file, or closed the file if the path is empty."""
+        store = PresetStore.for_audio_file(path)
+        self.preset_widget.set_store(store)
+        self.file_preset_widget.set_store(store)
+        if path:
+            self.select_pattern(PATTERN_NAME)
+        else:
+            self.comboBox_patternSelect.setCurrentIndex(0)      # without a file, the output is constant
+
+    def file_opened(self, path: str, envelope: StereoEnvelope):
+        """The file is loaded. Use its presets, or create them."""
+        self.signal_stop(PlayState.STOPPED)
+        widget = self.file_preset_widget
+        mode = active_mode()
+        if mode is None:
+            return
+        try:
+            if widget.store.presets:
+                widget.load_preset(widget.store.last_used_preset())
+                return
+            if mode == DeviceType.FOCSTIM_FOUR_PHASE and envelope.beat_range() and widget.confirm(
+                    f'{os.path.basename(path)} makes waves between left and right, which only work in 3-phase mode. '
+                    f'Switch to 3-phase?\n\n{WIRING[DeviceType.FOCSTIM_THREE_PHASE]}'):
+                self.set_mode(DeviceType.FOCSTIM_THREE_PHASE)
+            widget.set_up(envelope)
+        except PresetError as e:
+            widget.show_error(str(e))
 
     def set_mode(self, device_type: DeviceType):
         """Switch the FOC-Stim between three-phase and four-phase. The limits stay the same."""

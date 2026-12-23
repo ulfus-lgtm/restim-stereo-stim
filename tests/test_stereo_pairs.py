@@ -449,32 +449,6 @@ class TestIntegration(WindowTestCase):
                 self.window.signal_start()
         self.assertLess(self.panel.stereo_pairs.position(time.time()), 1)
 
-    def test_preset(self):
-        t = timeline(1)
-        path = write('preset.wav', sine(t), sine(t, .5))
-        self.load_file(path)
-        self.panel.balance.setValue(-20)
-        self.panel.swap.setChecked(True)
-        self.panel.alternate.setChecked(True)
-        self.panel.alternate_frequency.setValue(3)
-        self.save('pairs')
-        self.panel.set_file('')
-        self.panel.balance.setValue(40)
-        self.panel.swap.setChecked(False)
-        self.panel.alternate.setChecked(False)
-        self.window.comboBox_patternSelect.setCurrentText('mouse')
-        self.load('pairs')
-        self.wait_for_file()
-        self.assertEqual(self.errors, [])
-        self.assertEqual(self.panel.path, path)
-        self.assertIsNotNone(self.panel.stereo_pairs.envelope)
-        self.assertEqual(self.panel.stereo_pairs.balance, -.2)
-        self.assertTrue(self.panel.stereo_pairs.swap)
-        self.assertTrue(self.panel.stereo_pairs.alternate)
-        self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
-        self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
-        settings.stereo_pairs_file.set('')
-
 
 class TestThreephaseIntegration(WindowTestCase):
     def setUp(self):
@@ -559,10 +533,12 @@ class TestMode(WindowTestCase):
         self.window.comboBox_patternSelect.setCurrentText('audio file')
         self.window.tab_fourphase.b_power.setValue(-3)
         device = mock.Mock()
+        mode_when_stopped = []
+        device.stop.side_effect = lambda: mode_when_stopped.append(DeviceConfiguration.from_settings().device_type)
         self.window.output_device = device
         self.page.mode_buttons[self.THREE].click()
 
-        device.stop.assert_called_once()
+        self.assertEqual(mode_when_stopped, [self.FOUR])
         self.assertIsNone(self.window.output_device)
         config = DeviceConfiguration.from_settings()
         self.assertEqual(config, DeviceConfiguration(self.THREE, WaveformType.PULSE_BASED, 500, 1000, .17))
