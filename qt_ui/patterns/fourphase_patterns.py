@@ -4,10 +4,12 @@ import numpy as np
 from PySide6 import QtCore
 import qt_ui.settings
 from stim_math.axis import AbstractAxis
+from stim_math.stereo_pairs import StereoPairs
 from qt_ui.patterns.fourphase.mouse import MousePattern
 from qt_ui.patterns.fourphase.orbit import OrbitPattern
 from qt_ui.patterns.fourphase.sequence import SequencePattern
 from qt_ui.patterns.fourphase.spiral import SpiralPattern
+from qt_ui.patterns.fourphase.stereo_pairs import StereoPairsPattern
 from qt_ui.widgets.fourphase_widget_stereographic import v1, v2, v3, v4
 
 logger = logging.getLogger('restim.motion_generation')
@@ -39,13 +41,16 @@ class FourphaseMotionGenerator(QtCore.QObject):
                  intensity_a: AbstractAxis,
                  intensity_b: AbstractAxis,
                  intensity_c: AbstractAxis,
-                 intensity_d: AbstractAxis):
+                 intensity_d: AbstractAxis,
+                 stereo_pairs: StereoPairs):
         super().__init__(parent)
 
         self.intensity_a = intensity_a
         self.intensity_b = intensity_b
         self.intensity_c = intensity_c
         self.intensity_d = intensity_d
+
+        self.stereo_pairs = stereo_pairs
 
         self.script_a = None
         self.script_b = None
@@ -58,6 +63,7 @@ class FourphaseMotionGenerator(QtCore.QObject):
         # Create patterns like the original implementation
         self.patterns = [
             self.mouse_pattern,
+            StereoPairsPattern(stereo_pairs),
             SequencePattern('seq A→B→C→D', [POINTS.A, POINTS.B, POINTS.C, POINTS.D]),
             SequencePattern('seq A→B→D→C', [POINTS.A, POINTS.B, POINTS.D, POINTS.C]),
             SequencePattern('seq A→C→B→D', [POINTS.A, POINTS.C, POINTS.B, POINTS.D]),
@@ -119,8 +125,15 @@ class FourphaseMotionGenerator(QtCore.QObject):
     def any_scripts_loaded(self):
         return (self.script_a, self.script_b, self.script_c, self.script_d) != (None, None, None, None)
 
+    def active_stereo_pairs(self) -> StereoPairs | None:
+        """The stereo pairs, if they control the output"""
+        if isinstance(self.pattern, StereoPairsPattern) and not self.any_scripts_loaded():
+            return self.stereo_pairs
+        return None
+
     def set_velocity(self, velocity):
         self.velocity = velocity
+        self.stereo_pairs.set_speed(velocity, time.time())
 
     def timeout(self):
         dt = time.time() - self.last_update_time

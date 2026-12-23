@@ -341,6 +341,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
             return
 
         new_dict = self.algorithm.parameter_dict()
+        immediate_axes = self.algorithm.immediate_axes()
 
         transmit_time = time.time()
         def completed(_):
@@ -354,7 +355,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         for axis, value in new_dict.items():
             if axis not in self.old_dict or value != self.old_dict[axis]:
                 # self.request_axis_set(axis, value, False)
-                fut = self.api.request_axis_move_to(axis, value, interval)
+                fut = self.api.request_axis_move_to(axis, value, 0 if axis in immediate_axes else interval)
                 fut.set_timeout(TIMEOUT_UPDATE)
                 fut.on_timeout.connect(self.generic_timeout)
                 fut.on_result.connect(completed)

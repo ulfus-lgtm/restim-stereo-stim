@@ -1,0 +1,304 @@
+import os
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+from window_test_case import TMP, WindowTestCase, app
+
+from device.focstim.constants_pb2 import AxisType
+from device.focstim.proto_device import FOCStimProtoDevice
+from qt_ui import settings
+from qt_ui.algorithm_factory import AlgorithmFactory
+from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType
+from qt_ui.models.funscript_kit import FunscriptKitModel
+from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
+from stim_math.stereo_pairs import StereoPairs
+
+SAMPLERATE = 22050
+
+
+def timeline(seconds):
+    return np.arange(int(seconds * SAMPLERATE)) / SAMPLERATE
+
+
+def sine(t, amplitude=1.0, frequency=800):
+    return amplitude * np.sin(2 * np.pi * frequency * t)
+
+
+def write(name, *channels, samplerate=SAMPLERATE):
+    path = os.path.join(TMP, name)
+    sf.write(path, np.column_stack(channels), samplerate)
+    return path
+
+
+def thump(t):
+    """10 Hz, between 0.3 and 0.9, with 10 ms ramps"""
+    return np.interp(t * 10 % 1, [0, .1, .5, .6, 1], [.3, .9, .9, .3, .3])
+
+
+class TestEnvelope(unittest.TestCase):
+    def test_channels_are_independent(self):
+        t = timeline(3)
+        e = load_stereo_envelope(write('a.wav', sine(t, thump(t)), sine(t, 0.45)))
+        self.assertAlmostEqual(e.duration, 3, delta=0.01)
+        self.assertAlmostEqual(e.levels(1.035)[0], 1.0, delta=0.03)
+        self.assertAlmostEqual(e.levels(1.080)[0], 1 / 3, delta=0.03)
+        for position in (1.035, 1.080):
+            self.assertAlmostEqual(e.levels(position)[1], 0.5, delta=0.03)
+        self.assertAlmostEqual(e.carrier_left, 800, delta=2)
+        self.assertAlmostEqual(e.carrier_right, 800, delta=2)
+
+    def test_square_wave_is_stronger_than_sine_with_same_peak(self):
+        t = timeline(2)
+        e = load_stereo_envelope(write('a.wav', sine(t, .5), .5 * np.sign(np.sin(2 * np.pi * 800 * t + .1))))
+        left, right = e.levels(1)
+        self.assertAlmostEqual(right, 1, delta=0.02)
+        self.assertAlmostEqual(left, 1 / 1.445, delta=0.03)     # low-pass response, tau = 355 us
+
+    def test_mono_plays_on_both_sides(self):
+        e = load_stereo_envelope(write('a.wav', sine(timeline(1))))
+        np.testing.assert_array_equal(e.left, e.right)
+
+    def test_silent_channel(self):
+        t = timeline(1)
+        e = load_stereo_envelope(write('a.wav', sine(t), 0 * t))
+        self.assertEqual(e.levels(.5)[1], 0)
+        self.assertIsNone(e.carrier_right)
+
+    def test_click_does_not_weaken_the_file(self):
+        t = timeline(5)
+        x = sine(t, .3)
+        x[30000:30010] = 1
+        e = load_stereo_envelope(write('a.wav', x, sine(t, .3)))
+        self.assertGreater(e.levels(4)[1], .97)
+
+    def test_dc_offset_is_ignored(self):
+        t = timeline(2)
+        e = load_stereo_envelope(write('a.wav', sine(t, .4), sine(t, .4) + .5))
+        left, right = e.levels(1)
+        self.assertAlmostEqual(left, right, delta=0.01)
+
+    def test_repeats(self):
+        e = StereoEnvelope(np.array([0, 1.]), np.array([1., 0]), 1, None, None)
+        self.assertEqual(e.levels(0), e.levels(2000))
+        self.assertEqual(e.levels(1.5), (.5, .5))
+
+    def test_unusable_files(self):
+        t = timeline(1)
+        with open(os.path.join(TMP, 'text.mp3'), 'w') as f:
+            f.write('not audio')
+        for path in (os.path.join(TMP, 'missing.wav'), os.path.join(TMP, 'text.mp3'),
+                     write('silent.wav', 0 * t, 0 * t), write('empty.wav', t[:0], t[:0])):
+            with self.subTest(path=path), self.assertRaises(StereoEnvelopeError):
+                load_stereo_envelope(path)
+
+    def test_invalid_samples(self):
+        t = timeline(1)
+        x = sine(t, .5)
+        x[100:200] = np.nan
+        x[300] = np.inf
+        path = os.path.join(TMP, 'nan.wav')
+        sf.write(path, np.column_stack((x, x)), SAMPLERATE, subtype='FLOAT')
+        e = load_stereo_envelope(path)
+        self.assertTrue(np.all(np.isfinite(e.left)))
+
+
+class TestStereoPairs(unittest.TestCase):
+    def test_balance_only_reduces(self):
+        p = StereoPairs()
+        for balance, expected in ((0, (1, 1)), (-1, (1, 0)), (1, (0, 1)), (.25, (.75, 1))):
+            p.balance = balance
+            self.assertEqual(p.levels(0), expected)
+
+    def test_balance_never_boosts_a_quiet_file(self):
+        p = StereoPairs()
+        p.set_source(StereoEnvelope(np.array([.4, .4]), np.array([.2, .2]), 1, None, None), 0)
+        for balance, expected in ((-.5, (.4, .1)), (.5, (.2, .2))):
+            p.balance = balance
+            np.testing.assert_allclose(p.levels(10), expected)
+
+    def test_common_level_goes_to_volume(self):
+        p = StereoPairs()
+        p.set_source(StereoEnvelope(np.array([.4, .4]), np.array([.2, .2]), 1, None, None), 0)
+        position, volume = p.output(10)
+        self.assertAlmostEqual(volume, .4)
+        np.testing.assert_allclose(position, (1, 1, .5, .5))
+
+    def test_alternate_never_overlaps(self):
+        p = StereoPairs()
+        p.alternate = True
+        levels = np.array([p.levels(t) for t in np.arange(0, 2, .001)])
+        self.assertEqual(np.max(np.min(levels, axis=1)), 0)
+        np.testing.assert_array_equal(np.max(levels, axis=0), (1, 1))
+
+    def test_new_source_fades_in(self):
+        p = StereoPairs()
+        p.set_source(None, 100)
+        self.assertEqual(p.output(100)[1], 0)
+        self.assertAlmostEqual(p.output(101)[1], .5)
+        self.assertEqual(p.output(103)[1], 1)
+
+    def test_speed_change_does_not_jump(self):
+        p = StereoPairs()
+        p.restart(100)
+        p.set_speed(2, 110)
+        self.assertEqual(p.position(110), 10)
+        self.assertEqual(p.position(111), 12)
+
+    def test_muted(self):
+        p = StereoPairs()
+        p.muted = True
+        self.assertEqual(p.output(0)[1], 0)
+
+
+class TestIntegration(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        self.use_device(DeviceType.FOCSTIM_FOUR_PHASE)
+        self.panel = self.window.tab_fourphase.stereo_pairs_widget
+        self.addCleanup(self.panel.set_file, '')
+        self.window.comboBox_patternSelect.setCurrentText('stereo pairs AB / CD')
+        self.window.doubleSpinBox_volume.setValue(50)
+        factory = AlgorithmFactory(self.window, FunscriptKitModel.load_from_settings(), self.window.page_media.model,
+                                   self.window.page_media.current_media_sync(),
+                                   self.window.page_media.current_media_sync(), load_funscripts=False)
+        self.algorithm = factory.create_focstim_4phase_pulsebased(DeviceConfiguration.from_settings())
+        time.sleep(0.05)    # axes take effect after 1/30 s
+
+    def output(self, at_time):
+        self.window.tab_volume.axis_inactivity_volume.add(1)    # as if the slow start is finished
+        with mock.patch('time.time', return_value=at_time):
+            d = self.algorithm.parameter_dict()
+        return ([float(d[a]) for a in (AxisType.AXIS_ELECTRODE_1_POWER, AxisType.AXIS_ELECTRODE_2_POWER,
+                                       AxisType.AXIS_ELECTRODE_3_POWER, AxisType.AXIS_ELECTRODE_4_POWER)],
+                float(d[AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS]))
+
+    def wait_for_file(self):
+        deadline = time.time() + 10
+        while self.panel.stereo_pairs.muted and 'Loading' in self.panel.label_file.text():
+            self.assertLess(time.time(), deadline)
+            app.processEvents()
+            time.sleep(.005)
+
+    def load_file(self, path):
+        self.panel.set_file(path)
+        self.assertEqual(self.output(time.time())[1], 0)    # no output while loading
+        self.wait_for_file()
+
+    def test_file_controls_position_and_volume(self):
+        full = self.output(time.time() + 10)[1]
+        self.assertGreater(full, 0)
+        t = timeline(2)
+        self.load_file(write('lr.wav', sine(t, thump(t)), sine(t, .6)))
+        self.assertIn('left: 800 Hz, level 33% to 100%', self.panel.label_file.text())
+
+        start = time.time() + 10
+        self.panel.stereo_pairs.restart(start)
+        position, amps = self.output(start + 1.035)
+        np.testing.assert_allclose(position, (1, 1, .667, .667), atol=.03)
+        self.assertAlmostEqual(amps, full, delta=.03 * full)
+        position, amps = self.output(start + 1.080)
+        np.testing.assert_allclose(position, (.5, .5, 1, 1), atol=.03)
+        self.assertAlmostEqual(amps, .667 * full, delta=.03 * full)
+
+    def test_never_exceeds_the_volume_of_other_patterns(self):
+        full = self.output(time.time() + 10)[1]
+        for balance in (-100, -30, 0, 60):
+            self.panel.balance.setValue(balance)
+            for alternate in (False, True):
+                self.panel.alternate.setChecked(alternate)
+                for t in np.arange(0, 1, .013):
+                    self.assertLessEqual(self.output(time.time() + 10 + t)[1], full + 1e-9)
+
+    def test_other_patterns_are_not_affected(self):
+        self.panel.set_file('')
+        self.panel.balance.setValue(-100)
+        self.window.comboBox_patternSelect.setCurrentText('mouse')
+        self.window.motion_4.mouse_event(.2, 1, .3, .4)
+        position, _ = self.output(time.time() + 1)
+        np.testing.assert_allclose(position, (.2, 1, .3, .4))
+
+    def test_levels_are_sent_without_smoothing(self):
+        def sent_intervals():
+            device = FOCStimProtoDevice()
+            device.api = mock.Mock(pending_requests={})
+            device.algorithm = self.algorithm
+            device.transmit_dirty_params()
+            device.print_data_rate_timer.stop()
+            return {call.args[0]: call.args[2] for call in device.api.request_axis_move_to.call_args_list}
+
+        levels = (AxisType.AXIS_ELECTRODE_1_POWER, AxisType.AXIS_ELECTRODE_4_POWER,
+                  AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS)
+        intervals = sent_intervals()
+        self.assertEqual([intervals[axis] for axis in levels], [0, 0, 0])
+        self.assertEqual(intervals[AxisType.AXIS_CARRIER_FREQUENCY_HZ], 30)
+        self.window.comboBox_patternSelect.setCurrentText('mouse')
+        intervals = sent_intervals()
+        self.assertEqual([intervals[axis] for axis in levels], [30, 30, 30])
+
+    def test_equal_channels_are_not_inactive(self):
+        t = timeline(2)
+        self.load_file(write('mono.wav', sine(t, thump(t))))
+        start = time.time() + 10
+        self.panel.stereo_pairs.restart(start)
+        seen = []
+        for offset in (.035, .080):
+            with mock.patch('time.time', return_value=start + offset):
+                self.window.motion_4.timeout()
+            seen.append(self.window.intensity_a.last_value())
+        self.assertGreater(abs(seen[0] - seen[1]), .5)
+
+    def test_silence_can_be_displayed(self):
+        self.window.graphicsView_fourphase.set_electrode_intensities(0, 0, 0, 0)
+
+    def test_missing_file_gives_no_output(self):
+        self.load_file(os.path.join(TMP, 'missing.wav'))
+        self.assertIn('no output', self.panel.label_file.text())
+        self.assertEqual(self.output(time.time() + 10)[1], 0)
+
+    def test_result_of_previous_file_is_ignored(self):
+        t = timeline(1)
+        self.panel.set_file(write('old.wav', sine(t), 0 * t))
+        self.panel.set_file('')
+        for _ in range(40):
+            app.processEvents()
+            time.sleep(.005)
+        self.assertIsNone(self.panel.stereo_pairs.envelope)
+        self.assertEqual(self.panel.label_file.text(), 'constant level')
+
+    def test_start_plays_from_the_beginning(self):
+        self.panel.stereo_pairs.restart(0)
+        with mock.patch('qt_ui.mainwindow.DeviceConfiguration.from_settings', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):   # do not really start
+                self.window.signal_start()
+        self.assertLess(self.panel.stereo_pairs.position(time.time()), 1)
+
+    def test_preset(self):
+        t = timeline(1)
+        path = write('preset.wav', sine(t), sine(t, .5))
+        self.load_file(path)
+        self.panel.balance.setValue(-20)
+        self.panel.alternate.setChecked(True)
+        self.panel.alternate_frequency.setValue(3)
+        self.save('pairs')
+        self.panel.set_file('')
+        self.panel.balance.setValue(40)
+        self.panel.alternate.setChecked(False)
+        self.window.comboBox_patternSelect.setCurrentText('mouse')
+        self.load('pairs')
+        self.wait_for_file()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.panel.path, path)
+        self.assertIsNotNone(self.panel.stereo_pairs.envelope)
+        self.assertEqual(self.panel.stereo_pairs.balance, -.2)
+        self.assertTrue(self.panel.stereo_pairs.alternate)
+        self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
+        self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
+        settings.stereo_pairs_file.set('')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -105,6 +105,11 @@ fourphase_calibration_c = Setting('calibration_four/c', 0.0, float)
 fourphase_calibration_d = Setting('calibration_four/d', 0.0, float)
 fourphase_calibration_center_reduction = Setting('calibration_four/center_reduction', 0.07, float)
 
+stereo_pairs_file = Setting('stereo_pairs/file', '', str)   # empty: constant level
+stereo_pairs_balance = Setting('stereo_pairs/balance', 0.0, float)
+stereo_pairs_alternate = Setting('stereo_pairs/alternate', False, bool)
+stereo_pairs_alternate_frequency = Setting('stereo_pairs/alternate_frequency', 5.0, float)
+
 device_config_device_type = Setting('device_configuration/device_type', 0, int)
 device_config_waveform_type = Setting('device_configuration/waveform_type', 1, int)
 device_config_min_freq = Setting('device_configuration/min_frequency', 500, float)

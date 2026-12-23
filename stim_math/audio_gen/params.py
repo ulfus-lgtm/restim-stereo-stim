@@ -1,6 +1,8 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from stim_math.axis import AbstractAxis
+from stim_math.stereo_pairs import StereoPairs
 
 
 @dataclass
@@ -144,6 +146,8 @@ class FourphaseFOCStimParams:
     tau: AbstractAxis               # µs
     enable_pulse_frequency_adjustment: AbstractAxis
     enable_burst_gap: AbstractAxis
+    # Returns the stereo pairs if they determine the position and volume, else None
+    active_stereo_pairs: Callable[[], StereoPairs | None] = lambda: None
 
 
 @dataclass

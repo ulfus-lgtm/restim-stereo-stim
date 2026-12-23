@@ -53,3 +53,10 @@ class RemoteGenerationAlgorithm(ABC):
         :return: the tcode axis and values, range 0-1
         """
         pass
+
+    def immediate_axes(self) -> set:
+        """
+        Axes that the device must change at once, instead of gradually.
+        Needed to follow fast changes, and when several axes only make sense together.
+        """
+        return set()

@@ -89,6 +89,10 @@ TAB_SETTINGS = {
         settings.fourphase_calibration_c,
         settings.fourphase_calibration_d,
         settings.fourphase_calibration_center_reduction,
+        settings.stereo_pairs_file,
+        settings.stereo_pairs_balance,
+        settings.stereo_pairs_alternate,
+        settings.stereo_pairs_alternate_frequency,
     ],
 }
 
@@ -130,6 +134,10 @@ def _to_type(value, dtype):
     if dtype is bool:
         if not isinstance(value, bool):
             raise TypeError(f'expected true or false, got {value!r}')
+        return value
+    if dtype is str:
+        if not isinstance(value, str):
+            raise TypeError(f'expected text, got {value!r}')
         return value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f'expected a number, got {value!r}')
@@ -310,7 +318,7 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
         tab.save_settings()     # read back what the controls accepted
         for setting, value in wanted.items():
             # controls round to a few decimals
-            if abs(setting.get() - value) > 0.02 + abs(value) * 1e-3:
+            if setting.dtype is not str and abs(setting.get() - value) > 0.02 + abs(value) * 1e-3:
                 notes.append(f'{setting.key} adjusted from {value:g} to {setting.get():g}')
 
     index = window.comboBox_patternSelect.findText(preset.pattern)

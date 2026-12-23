@@ -9,6 +9,7 @@ from qt_ui import settings
 from qt_ui.axis_controller import AxisController, PercentAxisController
 
 from qt_ui.four_phase_settings_widget_ui import Ui_FourPhaseSettingsWidget
+from qt_ui.widgets.stereo_pairs_widget import StereoPairsWidget
 
 from stim_math.audio_gen.params import FourphaseCalibrationParams
 from stim_math.axis import create_constant_axis
@@ -63,6 +64,9 @@ class FourPhaseSettingsWidget(QtWidgets.QWidget, Ui_FourPhaseSettingsWidget):
 
         self.normalize()
 
+        self.stereo_pairs_widget = StereoPairsWidget(self)
+        self.verticalLayout.insertWidget(self.verticalLayout.indexOf(self.groupBox) + 1, self.stereo_pairs_widget)
+
     def refresh_indicator_range(self):
         in_db = np.array([
             self.a_power.value(),
@@ -97,6 +101,7 @@ class FourPhaseSettingsWidget(QtWidgets.QWidget, Ui_FourPhaseSettingsWidget):
         settings.fourphase_calibration_c.set(self.c_controller.last_user_entered_value)
         settings.fourphase_calibration_d.set(self.d_controller.last_user_entered_value)
         settings.fourphase_calibration_center_reduction.set(self.center_reduction_controller.last_user_entered_value)
+        self.stereo_pairs_widget.save_settings()
 
     def reset_center_reduction(self):
         self.center_reduction.setValue(
@@ -109,3 +114,4 @@ class FourPhaseSettingsWidget(QtWidgets.QWidget, Ui_FourPhaseSettingsWidget):
         self.c_controller.set_user_value(settings.fourphase_calibration_c.get())
         self.d_controller.set_user_value(settings.fourphase_calibration_d.get())
         self.center_reduction_controller.set_user_value(settings.fourphase_calibration_center_reduction.get())
+        self.stereo_pairs_widget.load_settings()

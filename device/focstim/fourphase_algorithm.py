@@ -31,6 +31,17 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
     def outputs(self):
         return 4
 
+    def immediate_axes(self) -> set:
+        if self.params.active_stereo_pairs():
+            return {
+                AxisType.AXIS_ELECTRODE_1_POWER,
+                AxisType.AXIS_ELECTRODE_2_POWER,
+                AxisType.AXIS_ELECTRODE_3_POWER,
+                AxisType.AXIS_ELECTRODE_4_POWER,
+                AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS,
+            }
+        return set()
+
     def parameter_dict(self) -> dict:
         def remap(value, min_value, max_value):
             p = (value - min_value) / (max_value - min_value)
@@ -76,7 +87,12 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
             pulse_frequency_calibration = PulseFrequencyCalibration.scale(pulse_frequency)
             volume *= np.clip(pulse_frequency_calibration, 0, 1)
 
-        a, b, c, d = self.intensity_params.get_position(t)
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs:
+            (a, b, c, d), level = stereo_pairs.output(t)
+            volume *= np.clip(level, 0, 1)
+        else:
+            a, b, c, d = self.intensity_params.get_position(t)
 
         if self.sensor_node:
             params = {'volume': volume, 'e1': a, 'e2': b, 'e3': c, 'e4': d}

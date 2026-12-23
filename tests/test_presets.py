@@ -1,86 +1,23 @@
 """
 Run with: python -m unittest discover tests
-
-Uses the real main window with a temporary config. No signal is started,
-and no network servers are opened.
 """
 import json
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_original_cwd = os.getcwd()
-_tmp = tempfile.TemporaryDirectory()
-os.chdir(_tmp.name)     # restim.ini and presets.json live in the working directory
+from window_test_case import TMP, WindowTestCase, configure
 
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDoubleSpinBox
+from PySide6.QtWidgets import QCheckBox
 
-from qt_ui import presets, settings
+from qt_ui import settings
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
-from qt_ui.mainwindow import Window
-from qt_ui.presets import PresetError, PresetStore
+from qt_ui.presets import PresetStore
 from stim_math.axis import create_precomputed_axis, DummyTimestampMapper
 
-app = QApplication.instance() or QApplication([])
 
-
-def tearDownModule():
-    os.chdir(_original_cwd)
-    _tmp.cleanup()
-
-
-def configure(device, waveform=WaveformType.PULSE_BASED, amps=0.12):
-    DeviceConfiguration(device, waveform, 500, 1000, amps).save()
-
-
-class PresetTestCase(unittest.TestCase):
-    def setUp(self):
-        for s in (settings.websocket_enabled, settings.tcp_enabled, settings.udp_enabled,
-                  settings.serial_enabled, settings.rest_enabled, settings.buttplug_wsdm_enabled):
-            s.set(False)
-        if os.path.exists('presets.json'):
-            os.remove('presets.json')
-        configure(DeviceType.FOCSTIM_THREE_PHASE)
-        self.window = Window()
-        self.widget = self.window.preset_widget
-        self.errors = []
-        self.widget.show_error = self.errors.append
-        self.widget.confirm = lambda text: True
-        self.addCleanup(self.window.deleteLater)
-        for s in (self.window.motion_3, self.window.motion_4):
-            self.addCleanup(s.timer.stop)
-
-    def use_device(self, *args, **kwargs):
-        configure(*args, **kwargs)
-        self.window.refresh_device_type()
-
-    def save(self, name):
-        self.widget.ask_name = lambda title, suggestion: name
-        self.widget.button_save_new.click()
-
-    def load(self, name):
-        self.widget.combobox.setCurrentText(name)
-        self.widget.button_load.click()
-
-    def controls(self):
-        """All controls on the tabs that presets cover"""
-        result = []
-        for tab, _ in presets._active_tabs(self.window):
-            for cls in (QDoubleSpinBox, QCheckBox):
-                result += tab.findChildren(cls)
-        w = self.window
-        ignore = {w.tab_volume.checkBox_ramp_enabled}   # deliberately not restored
-        return [c for c in result if c not in ignore]
-
-    def state(self):
-        return [c.isChecked() if isinstance(c, QCheckBox) else c.value() for c in self.controls()]
-
-
-class TestRoundTrip(PresetTestCase):
+class TestRoundTrip(WindowTestCase):
     def modify_everything(self, fraction):
         for i, c in enumerate(self.controls()):
             if isinstance(c, QCheckBox):
@@ -166,7 +103,7 @@ class TestRoundTrip(PresetTestCase):
         self.assertEqual(tab.pulse_freq_slider.value(), 40)
 
 
-class TestSafety(PresetTestCase):
+class TestSafety(WindowTestCase):
     def test_volume_is_never_increased(self):
         self.window.doubleSpinBox_volume.setValue(40)
         self.save('loud')
@@ -275,7 +212,7 @@ class TestSafety(PresetTestCase):
         self.assertEqual(slider.value(), slider.maximum())
 
 
-class TestStore(PresetTestCase):
+class TestStore(WindowTestCase):
     def test_versions_survive_a_restart(self):
         for name in ('soft', 'soft v2', 'Ünï ❤'):
             self.save(name)
@@ -340,7 +277,7 @@ class TestStore(PresetTestCase):
 
     def test_write_error_is_reported(self):
         self.save('a')
-        self.widget.store.path = os.path.join(_tmp.name, 'missing', 'presets.json')
+        self.widget.store.path = os.path.join(TMP, 'missing', 'presets.json')
         self.save('b')
         self.assertEqual(len(self.errors), 1)
         self.assertEqual(self.widget.store.names(), ['a'])

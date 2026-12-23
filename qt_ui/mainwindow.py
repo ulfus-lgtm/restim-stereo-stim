@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from enum import Enum
 
 from PySide6 import QtGui
@@ -166,7 +167,8 @@ class Window(QMainWindow, Ui_MainWindow):
 
         # fourphase view
         self.motion_4 = qt_ui.patterns.fourphase_patterns.FourphaseMotionGenerator(
-            self, self.intensity_a, self.intensity_b, self.intensity_c, self.intensity_d)
+            self, self.intensity_a, self.intensity_b, self.intensity_c, self.intensity_d,
+            self.tab_fourphase.stereo_pairs_widget.stereo_pairs)
         self.graphicsView_fourphase.mouse_update_all.connect(self.motion_4.mouse_event)
         self.graphicsView_fourphase.mouse_update_e1.connect(self.motion_4.mouse_event_e1)
         self.graphicsView_fourphase.mouse_update_e2.connect(self.motion_4.mouse_event_e2)
@@ -521,6 +523,9 @@ class Window(QMainWindow, Ui_MainWindow):
 
     def signal_start(self):
         assert self.output_device is None
+
+        # always play stereo files from the beginning
+        self.tab_fourphase.stereo_pairs_widget.stereo_pairs.restart(time.time())
 
         self.autostart_timer.stop()
         device = DeviceConfiguration.from_settings()

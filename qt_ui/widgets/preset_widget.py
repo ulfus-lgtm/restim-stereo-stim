@@ -224,4 +224,6 @@ class PresetWidget(QGroupBox):
             if setting.key in preset.values:
                 lines.append(f'{label}: {preset.values[setting.key]} {unit}')
         lines.append(f'pattern: {preset.pattern}')
+        if preset.values.get(settings.stereo_pairs_file.key):
+            lines.append(f'stereo file: {preset.values[settings.stereo_pairs_file.key]}')
         return '\n'.join(lines)
