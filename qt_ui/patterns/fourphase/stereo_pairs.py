@@ -19,6 +19,9 @@ class StereoPairsPattern(FourphasePattern):
     def name(self):
         return 'stereo pairs AB / CD'
 
+    def position(self):
+        return self.stereo_pairs.output(time.time())[0]
+
     def update(self, dt: float):
-        left, right = self.stereo_pairs.levels(time.time())
-        return left, left, right, right
+        position, volume = self.stereo_pairs.output(time.time())
+        return tuple(x * volume for x in position)

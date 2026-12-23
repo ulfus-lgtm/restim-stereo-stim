@@ -106,6 +106,7 @@ fourphase_calibration_d = Setting('calibration_four/d', 0.0, float)
 fourphase_calibration_center_reduction = Setting('calibration_four/center_reduction', 0.07, float)
 
 stereo_pairs_file = Setting('stereo_pairs/file', '', str)   # empty: constant level
+stereo_pairs_shared = Setting('stereo_pairs/shared', False, bool)
 stereo_pairs_swap = Setting('stereo_pairs/swap', False, bool)
 stereo_pairs_balance = Setting('stereo_pairs/balance', 0.0, float)
 stereo_pairs_alternate = Setting('stereo_pairs/alternate', False, bool)

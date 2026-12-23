@@ -1,5 +1,6 @@
 """
-Extract how strong the left and right channel of an audio file feel over time.
+Extract how strong the left and right channel of an audio file feel over time,
+and the phase between both channels.
 
 Stereostim files are audio: the waveform in the file is what a stereostim box puts
 on the electrodes. Devices that generate their own waveform can't play the file,
@@ -12,6 +13,8 @@ import soundfile as sf
 
 HOP_SECONDS = 0.005             # time resolution of the envelope
 CARRIER_WINDOW_SECONDS = 1.0
+PHASE_WINDOW_HOPS = 4
+MAX_BEAT_HZ = 50                # the phase is meaningless if the frequencies differ more
 SILENCE = 1e-3
 
 
@@ -26,6 +29,9 @@ class StereoEnvelope:
     rate: float                 # points per second
     carrier_left: float | None  # Hz, None if the channel is silent
     carrier_right: float | None
+    # Phase between left and right in radians, not wrapped. None if they are unrelated.
+    # Channels that share an electrode add up or cancel out there, depending on the phase.
+    phase: np.ndarray | None = None
 
     @property
     def duration(self) -> float:
@@ -39,6 +45,24 @@ class StereoEnvelope:
         f = index - int(index)
         return (float(self.left[i] * (1 - f) + self.left[j] * f),
                 float(self.right[i] * (1 - f) + self.right[j] * f))
+
+    def phase_at(self, position: float) -> float:
+        if self.phase is None:
+            return np.pi / 2    # neither add up nor cancel out
+        index = (position * self.rate) % len(self.phase)
+        i = int(index) % len(self.phase)
+        j = min(i + 1, len(self.phase) - 1)
+        f = index - int(index)
+        return float(self.phase[i] * (1 - f) + self.phase[j] * f)
+
+    def beat_range(self) -> tuple[float, float] | None:
+        """How often per second the channels go in and out of phase (slowest, fastest)"""
+        n = round(self.rate)
+        if self.phase is None or len(self.phase) <= n:
+            return None
+        beat = np.abs(self.phase[n:] - self.phase[:-n]) / (2 * np.pi)
+        low, high = np.percentile(beat, (2, 98))
+        return (float(low), float(high)) if high > 0.05 else None
 
 
 class _SequentialSoundFile(sf.SoundFile):
@@ -64,6 +88,19 @@ def _dominant_frequency(samples: np.ndarray, samplerate: float) -> float | None:
     frequency = np.fft.rfftfreq(len(samples), 1 / samplerate)
     spectrum[frequency < 20] = 0
     return float(frequency[np.argmax(spectrum)])
+
+
+def _phase_difference(samples: np.ndarray, hop: int, frequency: float, samplerate: float) -> np.ndarray:
+    """
+    Phase between two channels for every hop, as a complex number.
+    :param samples: starts PHASE_WINDOW_HOPS - 1 hops before the first result
+    """
+    size = PHASE_WINDOW_HOPS * hop
+    # The reference has the same phase for both channels, so it cancels out
+    reference = np.exp(-2j * np.pi * frequency / samplerate * np.arange(samples.shape[1]))
+    windows = np.lib.stride_tricks.sliding_window_view(samples * reference, size, axis=1)[:, ::hop]
+    left, right = windows @ np.hanning(size)
+    return right * np.conj(left)
 
 
 def load_stereo_envelope(path: str, tau: float = 355e-6) -> StereoEnvelope:
@@ -92,6 +129,8 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
     minima, maxima = [], []
     loudest = [0.0, 0.0]
     carrier = [None, None]
+    phase_history = np.zeros((2, (PHASE_WINDOW_HOPS - 1) * hop))
+    phases = []
 
     for block in f.read_blocks(hop * hops_per_block):
         block = np.nan_to_num(block, nan=0, posinf=0, neginf=0)
@@ -101,13 +140,21 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
         history = extended[:, extended.shape[1] - (len(kernel) - 1):]
         filtered = np.vstack([np.convolve(x, kernel, 'valid') for x in extended])
 
+        padding = -filtered.shape[1] % hop
+        frequencies = [_dominant_frequency(x, samplerate) for x in block]
         for i in range(2):
             energy = float(np.sum(block[i] ** 2))
             if energy > loudest[i]:
                 loudest[i] = energy
-                carrier[i] = _dominant_frequency(block[i], samplerate)
+                carrier[i] = frequencies[i]
 
-        padding = -filtered.shape[1] % hop
+        extended = np.hstack((phase_history, block, np.zeros((2, padding))))
+        phase_history = extended[:, -phase_history.shape[1]:]
+        if None not in frequencies and abs(frequencies[0] - frequencies[1]) <= MAX_BEAT_HZ:
+            phases.append(_phase_difference(extended, hop, np.mean(frequencies), samplerate))
+        else:
+            phases.append(np.full((block.shape[1] + padding) // hop, np.nan))
+
         filtered = np.pad(filtered, ((0, 0), (0, padding)), mode='edge').reshape(2, -1, hop)
         minima.append(filtered.min(axis=2))
         maxima.append(filtered.max(axis=2))
@@ -128,4 +175,12 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
         raise StereoEnvelopeError('the file is silent')
     # not the maximum, because a single click would make the entire file weaker
     envelope = np.clip(envelope / np.percentile(audible, 99), 0, 1)
-    return StereoEnvelope(envelope[0], envelope[1], samplerate / hop, carrier[0], carrier[1])
+    return StereoEnvelope(envelope[0], envelope[1], samplerate / hop, carrier[0], carrier[1],
+                          _unwrap(np.hstack(phases)))
+
+
+def _unwrap(phase: np.ndarray) -> np.ndarray | None:
+    valid = np.flatnonzero(np.isfinite(phase) & (np.abs(phase) > 0))
+    if len(valid) < len(phase) / 2:
+        return None
+    return np.interp(np.arange(len(phase)), valid, np.unwrap(np.angle(phase[valid])))

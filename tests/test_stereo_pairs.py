@@ -1,3 +1,5 @@
+import gzip
+import json
 import os
 import time
 import unittest
@@ -14,6 +16,7 @@ from qt_ui import settings
 from qt_ui.algorithm_factory import AlgorithmFactory
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType
 from qt_ui.models.funscript_kit import FunscriptKitModel
+from stim_math import stereo_file
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
 from stim_math.stereo_pairs import StereoPairs
 
@@ -162,6 +165,106 @@ class TestStereoPairs(unittest.TestCase):
         self.assertEqual(p.output(0)[1], 0)
 
 
+def waves(t, beat=3.0):
+    """665 Hz left, slightly higher right"""
+    return sine(t, .8, 665), sine(t, .8, 665 + beat)
+
+
+class TestSharedElectrode(unittest.TestCase):
+    def pairs(self, left, right, phase):
+        p = StereoPairs()
+        p.set_source(StereoEnvelope(np.array([left] * 2), np.array([right] * 2), 1, None, None,
+                                    np.array([phase] * 2)), 0)
+        p.set_shared(True, 0)
+        return p
+
+    def test_currents(self):
+        for left, right, phase, common in ((1, 1, 0, 2), (1, 1, np.pi, 0), (1, 1, np.pi * 2 / 3, 1),
+                                           (1, .5, np.pi, .5), (.6, .8, np.pi / 2, 1)):
+            with self.subTest(left=left, right=right, phase=phase):
+                position, volume = self.pairs(left, right, phase).output(10)
+                self.assertLessEqual(volume, 1)
+                np.testing.assert_allclose(np.array(position) * volume, (left / 2, right / 2, common / 2, 0),
+                                           atol=1e-9)
+
+    def test_change_of_wiring_fades_in(self):
+        p = self.pairs(1, 1, 0)
+        p.set_shared(False, 100)
+        self.assertEqual(p.output(100)[1], 0)
+        self.assertEqual(p.output(103)[1], 1)
+        p.set_shared(False, 103)    # no change
+        self.assertEqual(p.output(103)[1], 1)
+
+    def test_waves_in_file(self):
+        e = load_stereo_envelope(write('waves.wav', *waves(timeline(5))))
+        self.assertAlmostEqual(e.beat_range()[0], 3, delta=.05)
+        self.assertAlmostEqual(e.beat_range()[1], 3, delta=.05)
+        p = StereoPairs()
+        p.set_source(e, 0)
+        p.set_shared(True, 0)
+        times = np.arange(5.5, 9.5, .005)
+        common = [p.output(t)[0][2] * p.output(t)[1] for t in times]
+        # the audio is sampled in the center of the analysis window, 7.5 ms earlier
+        expected = np.abs(np.cos(np.pi * 3 * (times - 5 - .005)))
+        np.testing.assert_allclose(common, expected, atol=.06)
+
+    def test_no_phase_for_unrelated_channels(self):
+        t = timeline(2)
+        e = load_stereo_envelope(write('a.wav', sine(t, .5, 600), sine(t, .5, 900)))
+        self.assertIsNone(e.phase)
+        self.assertIsNone(e.beat_range())
+        self.assertIsNone(load_stereo_envelope(write('b.wav', sine(t), 0 * t)).phase)
+
+
+class TestStereoFile(unittest.TestCase):
+    def test_round_trip(self):
+        t = timeline(6)
+        left, right = waves(t, 3 + t / 4)
+        path = write('Round.Trip.wav', left * thump(t), right)
+        original = load_stereo_envelope(path)
+        output = stereo_file.convert(path)
+        self.assertEqual(os.path.basename(output), 'Round.Trip.rstim')
+        e = stereo_file.load(output)
+        np.testing.assert_allclose(e.left, original.left, atol=.011)
+        np.testing.assert_allclose(e.right, original.right, atol=.011)
+        np.testing.assert_allclose(e.phase, original.phase, atol=.056)
+        self.assertEqual((e.rate, e.carrier_left, e.carrier_right),
+                         (original.rate, original.carrier_left, original.carrier_right))
+        self.assertLess(os.path.getsize(output), os.path.getsize(path) / 50)
+
+    def test_without_phase(self):
+        t = timeline(1)
+        e = stereo_file.load(stereo_file.convert(write('mono side.wav', sine(t), 0 * t)))
+        self.assertIsNone(e.phase)
+        self.assertIsNone(e.carrier_right)
+        self.assertEqual(e.levels(.5)[1], 0)
+
+    def test_damaged_files(self):
+        t = timeline(1)
+        good = stereo_file.convert(write('good.wav', *waves(t)))
+        with open(good, 'rb') as f:
+            content = f.read()
+        data = json.loads(gzip.decompress(content))
+        damaged = {
+            'missing': None, 'empty': b'', 'text': b'hello', 'cut': content[:len(content) // 2],
+            'not json': gzip.compress(b'hello'), 'list': gzip.compress(b'[]'),
+        }
+        for name, change in {'format': {'format': 'x'}, 'version': {'version': 99}, 'points': {'points': 10 ** 12},
+                             'rate': {'rate': 0}, 'no curve': {'left': {'t': [], 'v': []}},
+                             'backwards': {'left': {'t': [0, -1, data['points']], 'v': [1, 1, 1]}},
+                             'infinite': {'left': {'t': [0, data['points'] - 1], 'v': [1, float('inf')]}},
+                             'length': {'right': {'t': [0, 1], 'v': [1, 1]}},
+                             'text value': {'phase': {'t': ['a'], 'v': ['b']}}}.items():
+            damaged[name] = gzip.compress(json.dumps({**data, **change}).encode())
+        for name, content in damaged.items():
+            path = os.path.join(TMP, f'damaged {name}.rstim')
+            if content is not None:
+                with open(path, 'wb') as f:
+                    f.write(content)
+            with self.subTest(name), self.assertRaises(StereoEnvelopeError):
+                stereo_file.load(path)
+
+
 class TestIntegration(WindowTestCase):
     def setUp(self):
         super().setUp()
@@ -259,8 +362,68 @@ class TestIntegration(WindowTestCase):
             seen.append(self.window.intensity_a.last_value())
         self.assertGreater(abs(seen[0] - seen[1]), .5)
 
+    def test_display_shows_the_same_ratio_as_the_device(self):
+        t = timeline(2)
+        self.load_file(write('quiet left.wav', sine(t, .2), sine(t, .1) + (t > 1.5) * sine(t, .7)))
+        shown = []
+        self.window.motion_4.position_updated.connect(lambda *x: shown.append(x))
+        for shared in (False, True):
+            self.panel.shared.setChecked(shared)
+            start = time.time() + 10
+            self.panel.stereo_pairs.restart(start)
+            position, _ = self.output(start + 1)
+            with mock.patch('time.time', return_value=start + 1):
+                self.window.motion_4.timeout()
+            np.testing.assert_allclose(shown[-1], position)
+        self.assertEqual(shown[-1][3], 0)
+        self.panel.shared.setChecked(False)
+
     def test_silence_can_be_displayed(self):
         self.window.graphicsView_fourphase.set_electrode_intensities(0, 0, 0, 0)
+
+    def test_convert_and_play(self):
+        t = timeline(4)
+        path = write('tide.wav', *waves(t))
+        messages, questions = [], []
+        self.panel.show_message = messages.append
+        self.panel.confirm = lambda text: questions.append(text)     # answer: no
+
+        def convert(paths):
+            self.panel.convert_files(paths)
+            deadline = time.time() + 10
+            while not self.panel.button_convert.isEnabled():
+                self.assertLess(time.time(), deadline)
+                app.processEvents()
+                time.sleep(.005)
+
+        convert([path, os.path.join(TMP, 'nothing.wav')])
+        self.assertEqual(questions, [])
+        self.assertIn('→ tide.rstim', messages[0])
+        self.assertIn('nothing.wav: cannot read', messages[0])
+        convert([path])
+        self.assertEqual((len(questions), len(messages)), (1, 1))    # asks before replacing
+
+        self.load_file(os.path.join(TMP, 'tide.rstim'))
+        self.assertIn('3.0 to 3.0 waves per second', self.panel.label_file.text())
+        self.panel.shared.setChecked(True)
+        self.addCleanup(self.panel.shared.setChecked, False)
+        start = time.time() + 10
+        self.panel.stereo_pairs.restart(start)
+        common = []
+        for x in np.arange(1, 2, .01):
+            position, amps = self.output(start + x)
+            self.assertEqual(position[3], 0)
+            np.testing.assert_allclose(position[0], position[1], atol=.03)
+            common.append(position[2] * amps)
+        self.assertLess(min(common), .1 * max(common))
+
+    def test_old_preset_uses_separate_pairs(self):
+        self.save('old')
+        del self.widget.store.find('old').values['stereo_pairs/shared']
+        self.panel.shared.setChecked(True)
+        self.load('old')
+        self.assertFalse(self.panel.shared.isChecked())
+        self.assertFalse(self.panel.stereo_pairs.shared)
 
     def test_missing_file_gives_no_output(self):
         self.load_file(os.path.join(TMP, 'missing.wav'))
@@ -290,12 +453,14 @@ class TestIntegration(WindowTestCase):
         self.load_file(path)
         self.panel.balance.setValue(-20)
         self.panel.swap.setChecked(True)
+        self.panel.shared.setChecked(True)
         self.panel.alternate.setChecked(True)
         self.panel.alternate_frequency.setValue(3)
         self.save('pairs')
         self.panel.set_file('')
         self.panel.balance.setValue(40)
         self.panel.swap.setChecked(False)
+        self.panel.shared.setChecked(False)
         self.panel.alternate.setChecked(False)
         self.window.comboBox_patternSelect.setCurrentText('mouse')
         self.load('pairs')
@@ -305,6 +470,7 @@ class TestIntegration(WindowTestCase):
         self.assertIsNotNone(self.panel.stereo_pairs.envelope)
         self.assertEqual(self.panel.stereo_pairs.balance, -.2)
         self.assertTrue(self.panel.stereo_pairs.swap)
+        self.assertTrue(self.panel.stereo_pairs.shared)
         self.assertTrue(self.panel.stereo_pairs.alternate)
         self.assertEqual(self.panel.stereo_pairs.alternate_frequency, 3)
         self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())

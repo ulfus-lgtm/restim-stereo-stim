@@ -159,10 +159,14 @@ class FourphaseMotionGenerator(QtCore.QObject):
                 self.intensity_b.add(b)
                 self.intensity_c.add(c)
                 self.intensity_d.add(d)
-                a = self.intensity_a.interpolate(lagged_time)
-                b = self.intensity_b.interpolate(lagged_time)
-                c = self.intensity_c.interpolate(lagged_time)
-                d = self.intensity_d.interpolate(lagged_time)
+                if isinstance(self.pattern, StereoPairsPattern):
+                    # the display expects the ratio, like the device
+                    a, b, c, d = self.pattern.position()
+                else:
+                    a = self.intensity_a.interpolate(lagged_time)
+                    b = self.intensity_b.interpolate(lagged_time)
+                    c = self.intensity_c.interpolate(lagged_time)
+                    d = self.intensity_d.interpolate(lagged_time)
                 self.position_updated.emit(a, b, c, d)
         else:
             if self.script_a:

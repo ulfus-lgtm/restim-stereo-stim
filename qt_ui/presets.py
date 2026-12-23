@@ -90,12 +90,18 @@ TAB_SETTINGS = {
         settings.fourphase_calibration_d,
         settings.fourphase_calibration_center_reduction,
         settings.stereo_pairs_file,
+        settings.stereo_pairs_shared,
         settings.stereo_pairs_swap,
         settings.stereo_pairs_balance,
         settings.stereo_pairs_alternate,
         settings.stereo_pairs_alternate_frequency,
     ],
 }
+
+
+# Older presets don't have these. Use the default instead of the current value, because
+# the current value could be for different electrode wiring.
+DEFAULT_IF_MISSING = {settings.stereo_pairs_shared}
 
 
 class PresetError(Exception):
@@ -305,6 +311,9 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
         tab.save_settings()     # anything missing in the preset keeps its current value
         wanted = {}
         for setting in tab_settings:
+            if setting.key not in preset.values and setting in DEFAULT_IF_MISSING:
+                wanted[setting] = setting.default_value
+                continue
             if setting.key not in preset.values:
                 notes.append(f'{setting.key} is not in the preset')
                 continue

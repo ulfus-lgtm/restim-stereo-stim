@@ -8,6 +8,10 @@ class StereoPairs:
     Use four electrodes like the two channels of a stereostim box:
     electrodes A and B are the left channel, C and D are the right channel.
 
+    Or like two channels that share an electrode: A is left, B is right and the current
+    of both returns through C. The phase between the channels determines if they add up
+    or cancel out in C. D is not used.
+
     The device only interprets electrode intensities relative to the strongest electrode.
     So the levels are split in a position (the ratio between left and right)
     and a volume (the level of the strongest side).
@@ -22,6 +26,7 @@ class StereoPairs:
         self.envelope: StereoEnvelope | None = None     # None: constant level
         self.muted = False      # no output, used while there is no usable file
         self._fade_in_time = -float('inf')
+        self.shared = False     # use a shared electrode
         self.swap = False       # AB is the right channel of the file, CD the left
         self.balance = 0.0      # -1: only left, 0: equal, 1: only right
         self.alternate = False
@@ -38,6 +43,11 @@ class StereoPairs:
         self.restart(at_time)
         self._fade_in_time = at_time
         self.muted = False
+
+    def set_shared(self, shared: bool, at_time: float):
+        if shared != self.shared:
+            self.shared = shared
+            self._fade_in_time = at_time    # the current takes a different path
 
     def restart(self, at_time: float):
         """Start from the beginning of the file"""
@@ -79,9 +89,16 @@ class StereoPairs:
     def output(self, at_time: float) -> tuple[tuple[float, float, float, float], float]:
         """Returns the intensity of electrode A, B, C, D and the volume, all [0, 1]"""
         left, right = self.levels(at_time)
-        volume = max(left, right)
+        if self.shared:
+            phase = self.envelope.phase_at(self.position(at_time)) if self.envelope else np.pi / 2
+            common = float(abs(left + right * np.exp(1j * phase)))
+            # the shared electrode gets up to twice the current of the others
+            electrodes = (left / 2, right / 2, common / 2, 0.0)
+        else:
+            electrodes = (left, left, right, right)
+        volume = max(electrodes)
         if volume > 0.001:
-            self._last_position = (left / volume, left / volume, right / volume, right / volume)
+            self._last_position = tuple(x / volume for x in electrodes)
         else:
             volume = 0.0
         return self._last_position, volume
