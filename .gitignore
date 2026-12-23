@@ -139,3 +139,6 @@ trace/
 # user data
 presets.json
 presets.json.*
+
+# checkout of the original version, see version_switch.py
+.original/
