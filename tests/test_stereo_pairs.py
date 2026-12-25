@@ -397,29 +397,9 @@ class TestIntegration(WindowTestCase):
     def test_silence_can_be_displayed(self):
         self.window.graphicsView_fourphase.set_electrode_intensities(0, 0, 0, 0)
 
-    def test_convert_and_play(self):
+    def test_play_converted_file(self):
         t = timeline(4)
-        path = write('tide.wav', *waves(t))
-        messages, questions = [], []
-        self.panel.show_message = messages.append
-        self.panel.confirm = lambda text: questions.append(text)     # answer: no
-
-        def convert(paths):
-            self.panel.convert_files(paths)
-            deadline = time.time() + 10
-            while not self.panel.button_convert.isEnabled():
-                self.assertLess(time.time(), deadline)
-                app.processEvents()
-                time.sleep(.005)
-
-        convert([path, os.path.join(TMP, 'nothing.wav')])
-        self.assertEqual(questions, [])
-        self.assertIn('→ tide.rstim', messages[0])
-        self.assertIn('nothing.wav: cannot read', messages[0])
-        convert([path])
-        self.assertEqual((len(questions), len(messages)), (1, 1))    # asks before replacing
-
-        self.load_file(os.path.join(TMP, 'tide.rstim'))
+        self.load_file(stereo_file.convert(write('tide.wav', *waves(t))))
         self.assertIn('3.0 to 3.0 waves per second', self.panel.label_file.text())
         stereo_pairs = self.panel.stereo_pairs
         start = time.time() + 10

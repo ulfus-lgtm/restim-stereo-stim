@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import asdict
 from enum import Enum
 
 from PySide6 import QtGui
@@ -39,7 +40,7 @@ from device.focstim.proto_device import FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_
 from device.neostim.neostim_device import NeoStim
 from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
 from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
-from qt_ui.presets import PresetError, PresetStore, move_presets_to_files
+from qt_ui.presets import PresetError, PresetStore, capture, move_presets_to_files, preset_in_converted_file
 from qt_ui.widgets.preset_widget import PresetWidget
 from qt_ui.widgets.signal_switch import NAMES, SignalSwitch
 from stim_math.axis import create_temporal_axis
@@ -285,6 +286,7 @@ class Window(QMainWindow, Ui_MainWindow):
         self.page_file.file_selected.connect(self.file_selected)
         self.page_file.file_opened.connect(self.file_opened)
         self.page_file.is_playing = self.is_playing_file
+        self.page_file.capture_settings = self.capture_settings_for_file
         if self.page_file.path:
             self.select_pattern(PATTERN_NAME)
 
@@ -552,6 +554,11 @@ class Window(QMainWindow, Ui_MainWindow):
             if widget.store.presets:
                 widget.load_preset(widget.store.last_used_preset())
                 return
+            preset = preset_in_converted_file(path)
+            if preset:
+                widget.store.add([preset])
+                widget.load_preset(preset)
+                return
             if mode == DeviceType.FOCSTIM_FOUR_PHASE and envelope.beat_range() and widget.confirm(
                     f'{os.path.basename(path)} makes waves between left and right, which only work in 3-phase mode. '
                     f'Switch to 3-phase?\n\n{WIRING[DeviceType.FOCSTIM_THREE_PHASE]}'):
@@ -559,6 +566,12 @@ class Window(QMainWindow, Ui_MainWindow):
             widget.set_up(envelope)
         except PresetError as e:
             widget.show_error(str(e))
+
+    def capture_settings_for_file(self) -> dict | None:
+        try:
+            return asdict(capture(self, os.path.splitext(os.path.basename(self.page_file.path))[0]))
+        except PresetError:
+            return None     # the active device does not support it
 
     def set_mode(self, device_type: DeviceType):
         """Switch the FOC-Stim between three-phase and four-phase. The limits stay the same."""

@@ -2,6 +2,7 @@ import logging
 import os
 import threading
 import time
+from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
@@ -43,67 +44,90 @@ def active_mode() -> DeviceType | None:
     return None
 
 
-class EnvelopeLoader(QObject):
+@dataclass
+class LoadedFile:
+    envelope: StereoEnvelope
+    analysis: FileAnalysis | None
+    converted: StereoEnvelope | None    # from the converted file next to the audio file
+
+
+def load_converted(path: str, original: StereoEnvelope) -> StereoEnvelope | None:
+    """The converted version of an audio file, if there is one that belongs to it"""
+    converted_path = stereo_file.output_path(path)
+    if converted_path == path or not os.path.exists(converted_path):
+        return None
+    converted = stereo_file.load(converted_path)
+    if (len(converted.left), converted.rate) != (len(original.left), original.rate):
+        raise StereoEnvelopeError('it was made from a different file')
+    _ = converted.smoothed
+    return converted
+
+
+class BackgroundTask(QObject):
+    def start(self, function, *args):
+        threading.Thread(target=function, args=args, daemon=True).start()
+
+    def emit(self, *args):
+        try:
+            self.finished.emit(*args)
+        except RuntimeError:
+            pass    # the application was closed in the meantime
+
+
+class EnvelopeLoader(BackgroundTask):
     """Analyze audio files in the background, because long files take a while."""
-    finished = Signal(str, object, object)      # path, StereoEnvelope or error message, FileAnalysis or None
+    finished = Signal(str, object)      # path, LoadedFile or error message
 
     def load(self, path: str, tau: float):
-        threading.Thread(target=self._run, args=(path, tau), daemon=True).start()
+        self.start(self._run, path, tau)
 
     def _run(self, path, tau):
-        analysis = None
         try:
-            result = stereo_file.load(path, tau)
-            _ = result.smoothed     # calculate it here, because it is slow for long files
+            envelope = stereo_file.load(path, tau)
+            _ = envelope.smoothed   # calculate it here, because it is slow for long files
+        except StereoEnvelopeError as e:
+            self.emit(path, str(e))
+            return
+        except Exception as e:
+            logger.exception(f'cannot analyze {path}')
+            self.emit(path, f'cannot analyze the file: {e!r}')
+            return
+
+        # The file can be played without these
+        analysis = converted = None
+        try:
+            analysis = envelope.analyze()
+        except Exception:
+            logger.exception(f'no chart for {path}')
+        try:
+            converted = load_converted(path, envelope)
+        except StereoEnvelopeError as e:
+            logger.warning(f'converted version of {path} is not used: {e}')
+        except Exception:
+            logger.exception(f'converted version of {path} is not used')
+        self.emit(path, LoadedFile(envelope, analysis, converted))
+
+
+class Converter(BackgroundTask):
+    """Write a converted file next to the audio file, and load it, in the background"""
+    finished = Signal(str, object)      # path of the audio file, StereoEnvelope or error message
+
+    def convert(self, path: str, envelope: StereoEnvelope, preset: dict | None):
+        self.start(self._run, path, envelope, preset)
+
+    def _run(self, path, envelope, preset):
+        try:
+            result = stereo_file.save(envelope, stereo_file.output_path(path), os.path.basename(path), preset)
+            _ = result.smoothed
         except StereoEnvelopeError as e:
             result = str(e)
         except Exception as e:
-            logger.exception(f'cannot analyze {path}')
-            result = f'cannot analyze the file: {e!r}'
-        else:
-            try:
-                analysis = result.analyze()
-            except Exception:
-                logger.exception(f'no chart for {path}')    # the file can be played without it
-        try:
-            self.finished.emit(path, result, analysis)
-        except RuntimeError:
-            pass    # the application was closed in the meantime
+            logger.exception(f'cannot convert {path}')
+            result = repr(e)
+        self.emit(path, result)
 
 
-class Converter(QObject):
-    """Convert audio files in the background"""
-    progress = Signal(str)
-    finished = Signal(list)     # one line of text for each file
-
-    def convert(self, paths: list[str], tau: float):
-        threading.Thread(target=self._run, args=(paths, tau), daemon=True).start()
-
-    def _run(self, paths, tau):
-        lines = []
-        for i, path in enumerate(paths):
-            name = os.path.basename(path)
-            self._emit(self.progress, f'Converting {i + 1} of {len(paths)}: {name}…')
-            try:
-                output = stereo_file.convert(path, tau)
-                lines.append(f'{name} ({_size(path)}) → {os.path.basename(output)} ({_size(output)})')
-            except StereoEnvelopeError as e:
-                lines.append(f'{name}: {e}')
-            except Exception as e:
-                logger.exception(f'cannot convert {path}')
-                lines.append(f'{name}: {e!r}')
-        self._emit(self.finished, lines)
-
-    @staticmethod
-    def _emit(signal, value):
-        try:
-            signal.emit(value)
-        except RuntimeError:
-            pass    # the application was closed in the meantime
-
-
-def _size(path: str) -> str:
-    size = os.path.getsize(path)
+def _size(size: int) -> str:
     return f'{size / 1e6:.1f} MB' if size >= 1e6 else f'{size / 1e3:.0f} KB'
 
 
@@ -134,20 +158,33 @@ class FilePage(QWidget):
         self.stereo_pairs = StereoPairs()
         self.path = ''
         self.opened_by_user = False
-        self.is_playing = lambda: False     # is the file played by the device? Set by the main window
+        # set by the main window
+        self.is_playing = lambda: False     # is the file played by the device?
+        self.capture_settings = lambda: None    # -> dict, for the converted file
+        self.original: StereoEnvelope | None = None
+        self.converted: StereoEnvelope | None = None
         self.loader = EnvelopeLoader(self)
         self.loader.finished.connect(self.file_loaded)
         self.converter = Converter(self)
-        self.converter.progress.connect(self.convert_progress)
         self.converter.finished.connect(self.convert_finished)
 
         self.button_open = QPushButton('Open…')
         self.button_open.setToolTip('Follow the loudness of the left and right channel of an audio file.\n'
                                     'The waveform is set in the pulse settings.')
         self.button_close = QPushButton('Close file')
-        self.button_convert = QPushButton('Convert…')
-        self.button_convert.setToolTip('Convert audio files to small .rstim files, that can be used instead.\n'
-                                       'The audio files are not changed.')
+        self.button_convert = QPushButton('Convert')
+        self.button_convert.setToolTip(
+            f'Write a small {stereo_file.EXTENSION} file next to the audio file, with everything that the device needs:\n'
+            'both levels and the phase between them over time, and the current settings.\n'
+            'The audio file is not changed.')
+        self.button_original = QPushButton(checkable=True)
+        self.button_converted = QPushButton('Converted', checkable=True)
+        self.button_converted.setToolTip('Play the converted file. It continues at the same position,\n'
+                                         'so you can compare them while the signal is running.')
+        self.source_group = QButtonGroup(self)
+        self.source_group.addButton(self.button_original)
+        self.source_group.addButton(self.button_converted)
+        self.label_converted = QLabel()
         self.label_file = QLabel()
         self.label_file.setWordWrap(True)
         self.label_file.setTextFormat(Qt.TextFormat.PlainText)
@@ -214,6 +251,9 @@ class FilePage(QWidget):
         layout = group('File')
         layout.addRow(row(self.button_open, self.button_close, self.button_convert))
         layout.addRow(self.label_file)
+        self.source_row = row(QLabel('play'), self.button_original, self.button_converted, self.label_converted)
+        self.source_row.layout().setStretch(3, 1)
+        layout.addRow(self.source_row)
         self.chart_group = QGroupBox('What is in the file')
         QVBoxLayout(self.chart_group).addWidget(self.chart)
         self.content.addWidget(self.chart_group, stretch=1)
@@ -235,7 +275,9 @@ class FilePage(QWidget):
 
         self.button_open.clicked.connect(self.choose_file)
         self.button_close.clicked.connect(lambda: self.open_file(''))
-        self.button_convert.clicked.connect(self.choose_files_to_convert)
+        self.button_convert.clicked.connect(self.convert)
+        self.button_original.clicked.connect(self.select_source)
+        self.button_converted.clicked.connect(self.select_source)
         self.balance_slider.valueChanged.connect(self.balance.setValue)
         self.balance.valueChanged.connect(self.balance_slider.setValue)
         self.balance.valueChanged.connect(self.controls_changed)
@@ -309,35 +351,49 @@ class FilePage(QWidget):
         if dialog.exec():
             self.open_file(dialog.selectedFiles()[0])
 
-    def choose_files_to_convert(self):
-        dialog = FileDialog(self)
-        dialog.setWindowTitle('Choose audio files to convert')
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
-        dialog.setNameFilters([f'Audio files ({AUDIO_FILES})', 'All files (*)'])
-        if dialog.exec():
-            self.convert_files(dialog.selectedFiles())
-
-    def convert_files(self, paths: list[str]):
-        existing = [os.path.basename(p) for p in map(stereo_file.output_path, paths) if os.path.exists(p)]
-        if existing and not self.confirm('These files already exist. Replace them?\n\n' + '\n'.join(existing)):
+    def convert(self):
+        output = stereo_file.output_path(self.path)
+        if os.path.exists(output) and not self.confirm(f'{os.path.basename(output)} already exists. Replace it?'):
             return
         self.button_convert.setEnabled(False)
-        self.converter.convert(paths, settings.tau_us.get() * 1e-6)
+        self.label_converted.setText('Converting…')
+        self.converter.convert(self.path, self.original, self.capture_settings())
 
-    def convert_progress(self, text: str):
-        self.button_convert.setToolTip(text)
-        self.button_convert.setText('Converting…')
+    def convert_finished(self, path: str, result):
+        if path != self.path or self.original is None:
+            return      # another file was selected in the meantime
+        if isinstance(result, StereoEnvelope):
+            self.converted = result
+            self.select_source()
+        self.refresh_source()
+        if isinstance(result, str):
+            logger.error(f'cannot convert {path}: {result}')
+            self.label_converted.setText(f'Not converted: {result}')
 
-    def convert_finished(self, lines: list[str]):
-        self.button_convert.setText('Convert…')
-        self.button_convert.setEnabled(True)
-        self.show_message('\n'.join(lines))
+    def select_source(self):
+        """Continue with the audio file or the converted file, at the same position"""
+        use_converted = self.button_converted.isChecked() and self.converted is not None
+        self.stereo_pairs.envelope = self.converted if use_converted else self.original
+
+    def refresh_source(self):
+        """Show whether there is a converted file"""
+        is_audio = self.original is not None and not self.path.lower().endswith(stereo_file.EXTENSION)
+        self.button_convert.setEnabled(is_audio)
+        self.source_row.setVisible(is_audio)
+        if not is_audio:
+            return
+        self.button_original.setText(os.path.splitext(self.path)[1][1:].upper() or 'Audio file')
+        self.button_converted.setEnabled(self.converted is not None)
+        self.label_converted.setText('')
+        if self.converted is not None:
+            try:
+                before, after = (os.path.getsize(p) for p in (self.path, stereo_file.output_path(self.path)))
+                self.label_converted.setText(f'{_size(after)} instead of {_size(before)}')
+            except OSError:
+                pass
 
     def confirm(self, text: str) -> bool:
         return QMessageBox.question(self, 'Convert', text) == QMessageBox.StandardButton.Yes
-
-    def show_message(self, text: str):
-        QMessageBox.information(self, 'Convert', text)
 
     def set_file(self, path: str):
         """There is no output until the file is loaded. Without a file, the level is constant."""
@@ -346,6 +402,9 @@ class FilePage(QWidget):
         self.button_close.setEnabled(bool(path))
         self.chart.set_analysis(None)
         self.chart_group.setVisible(bool(path))
+        self.original = self.converted = None
+        self.button_original.setChecked(True)
+        self.refresh_source()
         if path:
             self.stereo_pairs.muted = True
             self.label_file.setText(f'Loading {os.path.basename(path)}…')
@@ -354,18 +413,20 @@ class FilePage(QWidget):
             self.stereo_pairs.set_source(None, time.time())
             self.label_file.setText("No file. The pattern 'audio file' has a constant level.")
 
-    def file_loaded(self, path: str, result, analysis: FileAnalysis | None):
+    def file_loaded(self, path: str, result):
         if path != self.path:
             return      # another file was selected in the meantime
         name = os.path.basename(path)
-        if isinstance(result, StereoEnvelope):
-            self.stereo_pairs.set_source(result, time.time())
-            self.label_file.setText(f'{name}\n{self.describe(result)}')
-            self.chart.set_analysis(analysis)
-            self.chart_group.setVisible(analysis is not None)
+        if isinstance(result, LoadedFile):
+            self.original, self.converted = result.envelope, result.converted
+            self.stereo_pairs.set_source(self.original, time.time())
+            self.label_file.setText(f'{name}\n{self.describe(self.original)}')
+            self.chart.set_analysis(result.analysis)
+            self.chart_group.setVisible(result.analysis is not None)
+            self.refresh_source()
             if self.opened_by_user:
                 self.opened_by_user = False
-                self.file_opened.emit(path, result)
+                self.file_opened.emit(path, self.original)
         else:
             logger.error(f'{path}: {result}')
             self.label_file.setText(f'{name}: {result}\nThere is no output.')

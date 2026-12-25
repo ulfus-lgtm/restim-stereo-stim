@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QScrollArea
 from test_file_presets import FileTestCase
 from window_test_case import app
 
+from qt_ui.file_page import LoadedFile
 from qt_ui.mainwindow import PlayState
 from qt_ui.widgets import file_chart
 from stim_math.file_analysis import analyze
@@ -110,7 +111,7 @@ class TestChart(FileTestCase):
         t = timeline(seconds)
         envelope = StereoEnvelope(pulses(t, 2, .1, .3, .5), np.where(t < 30, .2, .8), RATE, 500, 700)
         self.page.path = 'x.mp3'
-        self.page.file_loaded('x.mp3', envelope, envelope.analyze())
+        self.page.file_loaded('x.mp3', LoadedFile(envelope, envelope.analyze(), None))
         app.processEvents()
 
     def point_at(self, x):

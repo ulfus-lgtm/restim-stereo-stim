@@ -16,7 +16,8 @@ from dataclasses import asdict, dataclass, field
 
 from qt_ui import file_page, settings
 from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
-from stim_math.stereo_envelope import StereoEnvelope
+from stim_math import stereo_file
+from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from stim_math.limits import WaveformAmpltiudeFOC
 from stim_math.pulse import convert_pulse_settings
@@ -309,6 +310,18 @@ class PresetStore:
         while self.find(template.format(base=base, n=number)):
             number += 1
         return template.format(base=base, n=number)
+
+
+def preset_in_converted_file(path: str) -> Preset | None:
+    """The settings that were used when the file was converted"""
+    if not path.lower().endswith(stereo_file.EXTENSION):
+        return None
+    try:
+        data = stereo_file.load_preset(path)
+        return _upgrade(Preset.from_dict(data)) if data else None
+    except (StereoEnvelopeError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(f'no settings in {path}: {e!r}')
+        return None
 
 
 def audio_file_of(preset: Preset) -> str:

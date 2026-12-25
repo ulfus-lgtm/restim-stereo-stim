@@ -1,11 +1,13 @@
 """
 Small files that describe a stereostim audio file: the level of the left and right channel
 and the phase between them. The audio itself is not in the file and can't be restored.
+Everything else that the device needs stays the same for the entire file. Those settings are stored once, as a preset.
 
 The file is JSON, compressed with gzip. A curve is stored as the points where its slope changes:
 't' is the distance to the previous point, in steps of 1/rate seconds, and 'v' the value.
 """
 import gzip
+import itertools
 import json
 import math
 import os
@@ -64,7 +66,16 @@ def _decode(curve: dict, points: int, scale: int) -> np.ndarray:
     return np.interp(np.arange(points), index, v)
 
 
-def save(envelope: StereoEnvelope, path: str, source: str = ''):
+def _write(data: dict, file):
+    """In small pieces, because json.dumps blocks the entire program, and the device needs updates in the meantime"""
+    pieces = json.JSONEncoder(separators=(',', ':'), allow_nan=False).iterencode(data)
+    with gzip.GzipFile(filename='', fileobj=file, mode='wb') as f:
+        while text := ''.join(itertools.islice(pieces, 10_000)):
+            f.write(text.encode())
+
+
+def save(envelope: StereoEnvelope, path: str, source: str = '', preset: dict | None = None) -> StereoEnvelope:
+    """Returns the same as load(path)"""
     data = {
         'format': FORMAT,
         'version': VERSION,
@@ -76,24 +87,19 @@ def save(envelope: StereoEnvelope, path: str, source: str = ''):
         'left': _encode(envelope.left, LEVEL_TOLERANCE, LEVEL_SCALE),
         'right': _encode(envelope.right, LEVEL_TOLERANCE, LEVEL_SCALE),
         'phase': None if envelope.phase is None else _encode(envelope.phase, PHASE_TOLERANCE, PHASE_SCALE),
+        'preset': preset,       # not in older files
     }
     tmp = path + '.tmp'
     try:
         with open(tmp, 'wb') as f:
-            f.write(gzip.compress(json.dumps(data, separators=(',', ':'), allow_nan=False).encode()))
+            _write(data, f)
         os.replace(tmp, path)
     except OSError as e:
         raise StereoEnvelopeError(f'cannot write the file: {e}')
+    return _to_envelope(data)
 
 
-def load(path: str, tau: float = 355e-6) -> StereoEnvelope:
-    """
-    Load a converted file or an audio file.
-    :param tau: only used for audio files, see load_stereo_envelope
-    """
-    if not path.lower().endswith(EXTENSION):
-        return load_stereo_envelope(path, tau)
-
+def _read(path: str):
     try:
         with gzip.open(path) as f:
             content = f.read(MAX_FILE_SIZE + 1)
@@ -104,7 +110,27 @@ def load(path: str, tau: float = 355e-6) -> StereoEnvelope:
         raise StereoEnvelopeError('this is not a Restim stereo file, or it is damaged')
     except OSError as e:
         raise StereoEnvelopeError(f'cannot read the file: {e}')
+    return data
 
+
+def load_preset(path: str) -> dict | None:
+    """The settings that were used when the file was converted. They are not checked."""
+    data = _read(path)
+    return data.get('preset') if isinstance(data, dict) else None
+
+
+def load(path: str, tau: float = 355e-6) -> StereoEnvelope:
+    """
+    Load a converted file or an audio file.
+    :param tau: only used for audio files, see load_stereo_envelope
+    """
+    if not path.lower().endswith(EXTENSION):
+        return load_stereo_envelope(path, tau)
+
+    return _to_envelope(_read(path))
+
+
+def _to_envelope(data) -> StereoEnvelope:
     try:
         if data['format'] != FORMAT:
             raise ValueError('wrong format')
