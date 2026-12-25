@@ -82,7 +82,7 @@ pulse_polarity = NonPersistentSetting('random')
 pulse_device_emulation_mode = NonPersistentSetting('continuous (best)')
 pulse_phase_offset_increment = NonPersistentSetting(0.0)
 
-volume_default_level = Setting('volume/default_level', 10.0, float)
+volume_default_level = Setting('volume/default_level', 30.0, float)
 volume_ramp_target = Setting('volume/ramp_target', 1.0, float)
 volume_ramp_increment_rate = Setting('volume/increment_rate', 1.0, float)
 volume_inactivity_time = Setting('volume/inactivity_ramp_time', 3.0, float)

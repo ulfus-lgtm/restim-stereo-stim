@@ -100,6 +100,9 @@ TAB_SETTINGS = {
     ],
 }
 
+# Highest volume for a new file, because it is not known yet how strong the file feels
+NEW_FILE_VOLUME = 10.0
+
 # Not in older presets. Loading those does not change these settings.
 NEW_SETTINGS = (settings.soft_file_smoothing, settings.soft_transition_smoothing)
 
@@ -408,8 +411,7 @@ def set_up_for_file(window, envelope: StereoEnvelope, name: str) -> tuple[list[P
     preset = capture(window, name)
     preset.pattern = PATTERN_NAME
     preset.pattern_velocity = 1.0
-    # it is not known yet how strong the file feels
-    preset.volume = min(preset.volume, settings.volume_default_level.get())
+    preset.volume = min(preset.volume, NEW_FILE_VOLUME)
 
     values = {
         settings.pulse_frequency: 200.0,    # with burst gap: 5 ms pause

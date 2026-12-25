@@ -104,6 +104,10 @@ class TestRoundTrip(WindowTestCase):
 
 
 class TestSafety(WindowTestCase):
+    def test_volume_when_the_app_starts(self):
+        self.assertEqual(self.window.doubleSpinBox_volume.value(), 30)
+        self.assertEqual(self.window.tab_volume.axis_master_volume.last_value(), .3)
+
     def test_volume_is_never_increased(self):
         self.window.doubleSpinBox_volume.setValue(40)
         self.save('loud')
