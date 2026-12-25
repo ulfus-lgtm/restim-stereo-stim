@@ -1,5 +1,47 @@
 # Restim
 
+## About this version
+
+**This is an unofficial version of [Restim](https://github.com/diglet48/restim), based on v1.67.**
+It plays stereostim audio files on a FOC-Stim, and should feel like an old stereostim box.
+Please don't ask the developer of the original for help with it.
+
+What is different:
+
+* **File page**: open an MP3, WAV, FLAC, OGG or AIFF file, and play it in 3-phase mode
+  (A = left, B = both, C = right) or 4-phase mode (A and B = left, C and D = right).
+  Swap left and right, change the balance, or alternate between the sides.
+* **Chart**: see how strong both channels are over time, how fast the rhythm is,
+  and when the file suddenly gets stronger.
+* **Convert**: save everything the device needs from an audio file in a small `.rstim` file.
+  For example, 34 MB become 420 KB. Switch between both while playing to compare them.
+* **Soft, Smooth and Previous**: three ways to play a file, from soft to direct.
+  You can switch while playing.
+* **Presets**: every audio file has its own settings, stored next to it.
+  Loading a preset stops the signal and never raises the volume.
+
+What is missing: funscripts, synchronizing with a media player, and sensors
+are not in the main window. The button **Original** in the sidebar restarts Restim as the unmodified v1.67,
+which has them. This needs git, and a copy made with `git clone`, not a ZIP file.
+
+There is no installer for this version. The releases below are the original Restim.
+To run this version, install git and Python 3.10 or newer, and then:
+
+```sh
+git clone https://github.com/ulfus-lgtm/restim-stereo-stim.git
+cd restim-stereo-stim
+./run.sh
+```
+
+On Windows, start `run.bat` instead of `./run.sh`. This version was only tested on a Mac with a FOC-Stim.
+
+**Always start with a low volume**, also with files you know. Files, presets and the three ways to play
+can feel very different at the same volume.
+
+The rest of this page is from the original Restim.
+
+---
+
 Restim is a realtime e-stim signal generator for multi-electrode setups.
 
 Refer to the [wiki](https://github.com/diglet48/restim/wiki) for help.
