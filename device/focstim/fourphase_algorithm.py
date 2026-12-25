@@ -32,7 +32,8 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
         return 4
 
     def immediate_axes(self) -> set:
-        if self.params.active_stereo_pairs():
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs and not stereo_pairs.smooth:
             return {
                 AxisType.AXIS_ELECTRODE_1_POWER,
                 AxisType.AXIS_ELECTRODE_2_POWER,
@@ -41,6 +42,18 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
                 AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS,
             }
         return set()
+
+    def gliding_axes(self) -> dict:
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs and stereo_pairs.smooth:
+            return {
+                AxisType.AXIS_ELECTRODE_1_POWER: 0.002,
+                AxisType.AXIS_ELECTRODE_2_POWER: 0.002,
+                AxisType.AXIS_ELECTRODE_3_POWER: 0.002,
+                AxisType.AXIS_ELECTRODE_4_POWER: 0.002,
+                AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS: 0.0001,
+            }
+        return {}
 
     def parameter_dict(self) -> dict:
         def remap(value, min_value, max_value):

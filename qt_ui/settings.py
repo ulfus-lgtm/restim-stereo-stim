@@ -21,6 +21,9 @@ class Setting:
             self.cache = get_settings_instance().value(self.key, self.default_value, self.dtype)
         return self.cache
 
+    def is_saved(self) -> bool:
+        return get_settings_instance().contains(self.key)
+
     def set(self, value):
         if value != self.cache:
             get_settings_instance().setValue(self.key, value)
@@ -43,6 +46,16 @@ pulse_frequency = Setting('carrier/pulse_frequency', 70, float)
 pulse_width = Setting('carrier/pulse_width', 5, float)
 pulse_interval_random = Setting('carrier/pulse_interval_random', 10, float)
 pulse_rise_time = Setting('carrier/pulse_rise_time', 10, float)
+# the pulse settings above belong to the previous version of the signal, these to the smooth one
+pulse_smooth_carrier_frequency = Setting('pulse_smooth/carrier_frequency', 900, float)
+pulse_smooth_frequency = Setting('pulse_smooth/frequency', 200, float)
+pulse_smooth_width = Setting('pulse_smooth/width', 5, float)
+pulse_smooth_interval_random = Setting('pulse_smooth/interval_random', 10, float)
+pulse_smooth_rise_time = Setting('pulse_smooth/rise_time', 10, float)
+PULSE_SETTINGS = (pulse_carrier_frequency, pulse_frequency, pulse_width, pulse_interval_random, pulse_rise_time)
+PULSE_SETTINGS_SMOOTH = (pulse_smooth_carrier_frequency, pulse_smooth_frequency, pulse_smooth_width,
+                         pulse_smooth_interval_random, pulse_smooth_rise_time)
+signal_smooth = Setting('signal/smooth', True, bool)
 pulse_polarity = NonPersistentSetting('random')
 pulse_device_emulation_mode = NonPersistentSetting('continuous (best)')
 pulse_phase_offset_increment = NonPersistentSetting(0.0)

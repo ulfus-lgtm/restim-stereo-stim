@@ -60,3 +60,10 @@ class RemoteGenerationAlgorithm(ABC):
         Needed to follow fast changes, and when several axes only make sense together.
         """
         return set()
+
+    def gliding_axes(self) -> dict:
+        """
+        Axes that change all the time and must do so without steps, with the smallest difference
+        that is worth sending. If there are any, the device glides from each update to the next.
+        """
+        return {}

@@ -7,6 +7,7 @@ on the electrodes. Devices that generate their own waveform can't play the file,
 but they can follow the loudness of each channel.
 """
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 import soundfile as sf
@@ -16,6 +17,7 @@ CARRIER_WINDOW_SECONDS = 1.0
 PHASE_WINDOW_HOPS = 4
 MAX_BEAT_HZ = 50                # the phase is meaningless if the frequencies differ more
 SILENCE = 1e-3
+SMOOTH_HZ = 15                  # -3 dB. The device gets 60 updates per second, so above 30 Hz turns into noise
 
 
 class StereoEnvelopeError(Exception):
@@ -54,6 +56,28 @@ class StereoEnvelope:
         j = min(i + 1, len(self.phase) - 1)
         f = index - int(index)
         return float(self.phase[i] * (1 - f) + self.phase[j] * f)
+
+    @cached_property
+    def smoothed(self) -> 'StereoEnvelope':
+        """
+        The same envelope, without changes that are too fast to be reproduced by the device.
+        The end blends into the start, because the file repeats.
+        """
+        sigma = np.sqrt(np.log(2)) / (2 * np.pi * SMOOTH_HZ) * self.rate
+        n = int(np.ceil(4 * sigma))
+        kernel = np.exp(-.5 * (np.arange(-n, n + 1) / sigma) ** 2)
+        kernel /= np.sum(kernel)
+
+        def smooth(x):
+            return np.convolve(np.pad(x, n, mode='wrap'), kernel, 'valid')
+
+        phase = self.phase
+        if phase is not None:
+            # weighted by the level, because the phase of a quiet passage is noise
+            wave = self.right * np.exp(1j * phase)
+            phase = np.unwrap(np.angle(smooth(wave)))
+        return StereoEnvelope(np.clip(smooth(self.left), 0, 1), np.clip(smooth(self.right), 0, 1),
+                              self.rate, self.carrier_left, self.carrier_right, phase)
 
     def beat_range(self) -> tuple[float, float] | None:
         """How often per second the channels go in and out of phase (slowest, fastest)"""

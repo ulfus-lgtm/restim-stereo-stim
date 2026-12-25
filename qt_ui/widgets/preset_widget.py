@@ -266,18 +266,18 @@ class PresetWidget(QGroupBox):
         super().resizeEvent(event)
         self.reserve_label_height()
 
-    @staticmethod
-    def describe(preset: Preset) -> str:
+    def describe(self, preset: Preset) -> str:
+        carrier, frequency, width, _, _ = self.window_.tab_pulse_settings.active_settings()
         mode = file_page.MODES.get(DeviceType(preset.device_type))
         lines = [preset.name] + ([f'mode: {mode}'] if mode else [])
         lines += [f"saved: {preset.saved_at.replace('T', ' ')}", f'volume: {preset.volume:g}%']
         if preset.current_limit_amps is not None:
             lines.append(f'current limit: {preset.current_limit_amps * 1000:.0f} mA')
         for label, setting, unit in (
-                ('carrier', settings.pulse_carrier_frequency, 'Hz'),
+                ('carrier', carrier, 'Hz'),
                 ('carrier', settings.mk312_carrier, 'Hz'),
-                ('pulse frequency', settings.pulse_frequency, 'Hz'),
-                ('pulse width', settings.pulse_width, 'cycles'),
+                ('pulse frequency', frequency, 'Hz'),
+                ('pulse width', width, 'cycles'),
         ):
             if setting.key in preset.values:
                 lines.append(f'{label}: {preset.values[setting.key]} {unit}')

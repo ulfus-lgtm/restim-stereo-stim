@@ -49,6 +49,7 @@ class EnvelopeLoader(QObject):
     def _run(self, path, tau):
         try:
             result = stereo_file.load(path, tau)
+            _ = result.smoothed     # calculate it here, because it is slow for long files
         except StereoEnvelopeError as e:
             result = str(e)
         except Exception as e:

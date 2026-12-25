@@ -41,6 +41,7 @@ from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
 from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
 from qt_ui.presets import PresetError, PresetStore, move_presets_to_files
 from qt_ui.widgets.preset_widget import PresetWidget
+from qt_ui.widgets.signal_switch import NAMES, SignalSwitch
 from stim_math.axis import create_temporal_axis
 from stim_math.stereo_envelope import StereoEnvelope
 
@@ -66,6 +67,8 @@ class Window(QMainWindow, Ui_MainWindow):
         self.setupUi(self)
 
         self.sleep_inhibitor = SleepInhibitor()
+        self.preset_widget = None
+        self.file_preset_widget = None
 
         # there is no media player and there are no funscripts
         self.media_sync = Internal()
@@ -107,6 +110,14 @@ class Window(QMainWindow, Ui_MainWindow):
         line.setFrameShape(QFrame.Shape.HLine)
         line.setFrameShadow(QFrame.Shadow.Sunken)
         self.toolBar.insertWidget(self.actionStart, line)
+
+        self.signal_switch = SignalSwitch(self)
+        self.signal_switch.selected.connect(self.select_signal)
+        self.signal_switch_action = self.toolBar.insertWidget(self.actionStart, self.signal_switch)
+        self.signal_switch_timer = QTimer(self)
+        self.signal_switch_timer.setSingleShot(True)
+        self.signal_switch_timer.setInterval(250)       # longer than StereoPairs needs to fade out
+        self.signal_switch_timer.timeout.connect(self.refresh_signal)
 
         self.doubleSpinBox_volume.setValue(qt_ui.settings.volume_default_level.get())
         self.tab_volume.link_volume_controls(self.doubleSpinBox_volume, self.progressBar_volume)
@@ -477,8 +488,35 @@ class Window(QMainWindow, Ui_MainWindow):
             self.tab_threephase.phase_widget_calibration.set_background(foc=True)
 
         self.page_file.refresh_mode()
+        self.refresh_signal()
         self.refresh_pattern_combobox()
         self.foc_device_stats.reset_utilization()
+
+    def select_signal(self, smooth: bool):
+        """Switch between the smooth and the previous version of the signal"""
+        if smooth == qt_ui.settings.signal_smooth.get():
+            return
+        qt_ui.settings.signal_smooth.set(smooth)
+        if self.output_device is None:
+            self.refresh_signal()
+        else:
+            self.page_file.stereo_pairs.fade_out(time.time())
+            self.signal_switch_timer.start()
+
+    def refresh_signal(self):
+        self.signal_switch_timer.stop()
+        available = active_mode() is not None
+        selected = qt_ui.settings.signal_smooth.get()
+        smooth = available and selected
+        self.signal_switch_action.setVisible(available)
+        self.signal_switch.show_selected(selected)
+        self.tab_pulse_settings.set_smooth(
+            smooth, f'Pulse settings for signal: {NAMES[smooth]}' if available else 'Pulse settings')
+        for widget in (self.preset_widget, self.file_preset_widget):
+            if widget is not None:
+                widget.refresh()    # shows the pulse settings
+        # Last, because redrawing the pulse takes a while, and the signal should not fade in before that
+        self.page_file.stereo_pairs.set_smooth(smooth, time.time())
 
     def select_pattern(self, name: str):
         index = self.comboBox_patternSelect.findText(name)

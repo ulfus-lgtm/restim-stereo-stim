@@ -32,13 +32,24 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
         return 3
 
     def immediate_axes(self) -> set:
-        if self.params.active_stereo_pairs():
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs and not stereo_pairs.smooth:
             return {
                 AxisType.AXIS_POSITION_ALPHA,
                 AxisType.AXIS_POSITION_BETA,
                 AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS,
             }
         return set()
+
+    def gliding_axes(self) -> dict:
+        stereo_pairs = self.params.active_stereo_pairs()
+        if stereo_pairs and stereo_pairs.smooth:
+            return {
+                AxisType.AXIS_POSITION_ALPHA: 0.002,
+                AxisType.AXIS_POSITION_BETA: 0.002,
+                AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS: 0.0001,
+            }
+        return {}
 
     def parameter_dict(self) -> dict:
         t = time.time()

@@ -1,4 +1,5 @@
 import logging
+import math
 import time
 import datetime
 import os
@@ -42,6 +43,13 @@ FOCSTIM_VERSION_BRANCH = "main"
 TIMEOUT_SETUP = 2000    # ms
 TIMEOUT_UPDATE = 4000   # ms
 
+# How long the device takes to reach a new value of a gliding axis. Slightly longer than the time
+# between two updates, so that it is still moving when the next one arrives.
+GLIDE_MARGIN = 4        # ms
+GLIDE_MIN = 20          # ms
+GLIDE_MAX = 100         # ms, after updates were skipped
+REFRESH_SECONDS = 1     # repeat values that did not change
+
 LSM6DSOX_SAMPLERATE_HZ = 104
 LSM6DSOX_ACC_FULLSCALE = 4
 LSM6DSOX_GYR_FULLSCALE = 500
@@ -52,7 +60,9 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         super().__init__()
         self.transport = None
         self.algorithm = None
-        self.old_dict = {}
+        self.old_dict = {}      # the last value sent, for each axis
+        self.sent_at = {}       # and when. Only used with gliding axes
+        self.last_transmit = 0.0
         self.teleplot = None
         self.notification_log = None
         self.dump_notifications = False
@@ -342,6 +352,12 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
         new_dict = self.algorithm.parameter_dict()
         immediate_axes = self.algorithm.immediate_axes()
+        gliding_axes = self.algorithm.gliding_axes()
+        now = time.monotonic()
+        glide = int(np.clip((now - self.last_transmit) * 1000 + GLIDE_MARGIN, GLIDE_MIN, GLIDE_MAX))
+        self.last_transmit = now
+        if gliding_axes:
+            new_dict = self.values_to_send(new_dict, gliding_axes, now)
 
         transmit_time = time.time()
         def completed(_):
@@ -355,17 +371,42 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         for axis, value in new_dict.items():
             if axis not in self.old_dict or value != self.old_dict[axis]:
                 # self.request_axis_set(axis, value, False)
-                fut = self.api.request_axis_move_to(axis, value, 0 if axis in immediate_axes else interval)
+                axis_interval = interval
+                if axis in immediate_axes:
+                    axis_interval = 0
+                elif axis in gliding_axes and interval:
+                    axis_interval = glide
+                fut = self.api.request_axis_move_to(axis, value, axis_interval)
                 fut.set_timeout(TIMEOUT_UPDATE)
                 fut.on_timeout.connect(self.generic_timeout)
                 fut.on_result.connect(completed)
 
                 self.updates_sent += 1
 
-        self.old_dict = new_dict
+        self.old_dict = {**self.old_dict, **new_dict}
+
+    def values_to_send(self, new_dict: dict, tolerance: dict, now: float) -> dict:
+        """
+        Leave out changes that are too small to matter. Repeat old values one at a time, because
+        many messages at once delay the updates that follow, especially with Wi-Fi.
+        """
+        def changed(axis, value):
+            old = self.old_dict.get(axis)
+            if old is None or value == 0 or axis not in tolerance:
+                return value != old
+            return abs(value - old) > tolerance[axis]
+
+        result = {axis: value for axis, value in new_dict.items() if changed(axis, value)}
+        oldest = min(new_dict, key=lambda axis: self.sent_at.get(axis, -math.inf))
+        if now - self.sent_at.get(oldest, -math.inf) > REFRESH_SECONDS:
+            self.old_dict.pop(oldest, None)
+            result[oldest] = new_dict[oldest]
+        self.sent_at.update(dict.fromkeys(result, now))
+        return result
 
     def clear_dirty_params(self):
-        self.old_dict = {}
+        if not self.algorithm.gliding_axes():
+            self.old_dict = {}
 
     # def timeout_set_timestamp(self):
     #     transmit_time = time.time()

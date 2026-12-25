@@ -84,8 +84,14 @@ class MyStaticMplCanvas(MyMplCanvas):
 
 
 class PulseSettingsWidget(QtWidgets.QWidget):
+    """The smooth and the previous version of the signal each have their own pulse settings. One of them is shown."""
     def __init__(self):
         QtWidgets.QWidget.__init__(self)
+        self.smooth = False
+        if not all(s.is_saved() for s in settings.PULSE_SETTINGS_SMOOTH):
+            values = stim_math.pulse.smooth_pulse_settings(*(s.get() for s in settings.PULSE_SETTINGS))
+            for setting, value in zip(settings.PULSE_SETTINGS_SMOOTH, values):
+                setting.set(float(value))
 
         self.axis_carrier_frequency = create_constant_axis(settings.pulse_carrier_frequency.get())
         self.axis_pulse_frequency = create_constant_axis(settings.pulse_frequency.get())
@@ -159,6 +165,7 @@ class PulseSettingsWidget(QtWidgets.QWidget):
         gb_l.addRow(details_label, details_info)
 
         gb.setLayout(gb_l)
+        self.groupbox = gb
         l.addWidget(gb)
 
         self.carrier = carrier_slider
@@ -215,17 +222,30 @@ class PulseSettingsWidget(QtWidgets.QWidget):
 
         self.settings_changed()
 
+    def active_settings(self) -> tuple:
+        return settings.PULSE_SETTINGS_SMOOTH if self.smooth else settings.PULSE_SETTINGS
+
+    def set_smooth(self, smooth: bool, title: str):
+        """Show and use the settings of the other version. Both remember their settings."""
+        self.groupbox.setTitle(title)
+        if smooth != self.smooth:
+            self.save_settings()
+            self.smooth = smooth
+            self.load_settings()
+
     def save_settings(self):
-        settings.pulse_carrier_frequency.set(self.carrier_controller.last_user_entered_value)
-        settings.pulse_frequency.set(self.pulse_frequency_controller.last_user_entered_value)
-        settings.pulse_width.set(self.pulse_width_controller.last_user_entered_value)
-        settings.pulse_interval_random.set(self.pulse_interval_random_controller.last_user_entered_value * 100)
-        settings.pulse_rise_time.set(self.pulse_rise_time_controller.last_user_entered_value)
+        carrier, frequency, width, interval_random, rise_time = self.active_settings()
+        carrier.set(self.carrier_controller.last_user_entered_value)
+        frequency.set(self.pulse_frequency_controller.last_user_entered_value)
+        width.set(self.pulse_width_controller.last_user_entered_value)
+        interval_random.set(self.pulse_interval_random_controller.last_user_entered_value * 100)
+        rise_time.set(self.pulse_rise_time_controller.last_user_entered_value)
 
     def load_settings(self):
-        self.carrier_controller.set_user_value(settings.pulse_carrier_frequency.get())
-        self.pulse_frequency_controller.set_user_value(settings.pulse_frequency.get())
-        self.pulse_width_controller.set_user_value(settings.pulse_width.get())
-        self.pulse_interval_random_controller.set_user_value(settings.pulse_interval_random.get() / 100)
-        self.pulse_rise_time_controller.set_user_value(settings.pulse_rise_time.get())
+        carrier, frequency, width, interval_random, rise_time = self.active_settings()
+        self.carrier_controller.set_user_value(carrier.get())
+        self.pulse_frequency_controller.set_user_value(frequency.get())
+        self.pulse_width_controller.set_user_value(width.get())
+        self.pulse_interval_random_controller.set_user_value(interval_random.get() / 100)
+        self.pulse_rise_time_controller.set_user_value(rise_time.get())
         self.settings_changed()

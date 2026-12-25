@@ -19,6 +19,7 @@ from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
 from stim_math.stereo_envelope import StereoEnvelope
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from stim_math.limits import WaveformAmpltiudeFOC
+from stim_math.pulse import smooth_pulse_settings
 
 logger = logging.getLogger('restim.presets')
 
@@ -35,13 +36,8 @@ DEVICE_NAMES = {
 # Which settings to store, for each tab in the main window.
 # A tab must implement save_settings() and load_settings() to be listed here.
 TAB_SETTINGS = {
-    'tab_pulse_settings': [
-        settings.pulse_carrier_frequency,
-        settings.pulse_frequency,
-        settings.pulse_width,
-        settings.pulse_interval_random,
-        settings.pulse_rise_time,
-    ],
+    # for both versions of the signal, so a preset can be used with either of them
+    'tab_pulse_settings': [*settings.PULSE_SETTINGS, *settings.PULSE_SETTINGS_SMOOTH],
     'tab_carrier': [
         settings.mk312_carrier,
     ],
@@ -168,7 +164,17 @@ def _upgrade(preset: Preset) -> Preset:
             preset.values.pop(setting.key, None)
         for setting in TAB_SETTINGS['tab_threephase']:
             preset.values[setting.key] = setting.default_value
+    if not any(setting.key in preset.values for setting in settings.PULSE_SETTINGS_SMOOTH):
+        _add_smooth_pulse_settings(preset)
     return preset
+
+
+def _add_smooth_pulse_settings(preset: Preset):
+    try:
+        values = smooth_pulse_settings(*(_to_type(preset.values[s.key], float) for s in settings.PULSE_SETTINGS))
+    except (KeyError, TypeError, ValueError):
+        return      # reported when the preset is loaded
+    preset.values.update({s.key: value for s, value in zip(settings.PULSE_SETTINGS_SMOOTH, values)})
 
 
 class PresetStore:
@@ -417,6 +423,7 @@ def set_up_for_file(window, envelope: StereoEnvelope, name: str) -> tuple[list[P
                         settings.threephase_calibration_center):
             values[setting] = setting.default_value
     preset.values.update({setting.key: value for setting, value in values.items()})
+    _add_smooth_pulse_settings(preset)
 
     notes = apply(window, preset)
     preset = capture(window, name)      # with the values that the controls accepted

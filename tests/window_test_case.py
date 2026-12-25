@@ -42,6 +42,7 @@ class WindowTestCase(unittest.TestCase):
         for s in (settings.stereo_pairs_file, settings.stereo_pairs_swap,
                   settings.stereo_pairs_balance, settings.stereo_pairs_alternate):
             s.set(s.default_value)
+        settings.signal_smooth.set(False)       # test_smooth.py tests the other version
         if os.path.exists('presets.json'):
             os.remove('presets.json')
         configure(DeviceType.FOCSTIM_THREE_PHASE)
