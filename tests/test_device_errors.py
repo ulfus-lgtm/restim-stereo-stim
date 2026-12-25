@@ -129,6 +129,59 @@ class TestDeviceErrors(WindowTestCase):
         self.start()
         self.assertEqual(len(self.messages), 1)
 
+    def emergency(self):
+        with self.assertLogs('restim.focstim', 'WARNING'):
+            self.device.debug(*EMERGENCY)
+            wait(lambda: self.messages, 2)
+
+    def test_volume_after_emergency_stop(self):
+        volume = self.window.doubleSpinBox_volume
+        for before, after in ((62.5, 30), (30, 30), (12, 12)):
+            volume.setValue(before)
+            self.messages.clear()
+            self.device.requests.clear()
+            self.start()
+            self.emergency()
+            self.assertEqual(volume.value(), after)
+            self.assertAlmostEqual(self.window.tab_volume.axis_master_volume.last_value(), after / 100)
+            self.assertIn('volume is now 30% or less', self.messages[0])
+
+    def test_volume_does_not_increase_by_itself(self):
+        volume, tab = self.window.doubleSpinBox_volume, self.window.tab_volume
+        volume.setValue(50)
+        tab.doubleSpinBox_ramp_target.setValue(90)
+        tab.doubleSpinBox_ramp_rate.setValue(tab.doubleSpinBox_ramp_rate.maximum())
+        tab.checkBox_ramp_enabled.setChecked(True)
+        self.start()
+        self.assertGreater(volume.value(), 50)
+        self.emergency()
+        for _ in range(100):
+            tab.timeout_ramp(1)
+        self.assertEqual(volume.value(), 30)
+
+    def test_volume_after_other_problems(self):
+        """Pulling out the cable is not dangerous"""
+        self.window.doubleSpinBox_volume.setValue(62)
+        self.start()
+        with self.assertLogs('restim.focstim', 'ERROR'):
+            self.device.socket.abort()
+            wait(lambda: self.messages)
+        self.assertEqual(self.window.doubleSpinBox_volume.value(), 62)
+
+    def test_user_stops_during_the_explanation(self):
+        self.window.doubleSpinBox_volume.setValue(62)
+        self.start()
+        with self.assertLogs('restim.focstim', 'WARNING'):
+            self.device.debug(EMERGENCY[0])
+            wait(lambda: self.window.output_device.debug_messages)
+            self.assertEqual(self.window.doubleSpinBox_volume.value(), 30)
+            self.window.signal_stop()
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn('switched off its output for safety', self.messages[0])
+        pause(.7)
+        self.assertEqual(len(self.messages), 1)
+        self.assert_stopped()
+
     def test_other_messages_of_the_device(self):
         self.start()
         self.device.debug('PASS: sense A', 'something')

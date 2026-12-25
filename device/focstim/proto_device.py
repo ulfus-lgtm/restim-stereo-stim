@@ -53,6 +53,7 @@ GLIDE_MAX = 100         # ms, after updates were skipped
 REFRESH_SECONDS = 1     # repeat values that did not change
 JITTER_FACTOR = 0.5     # glide longer if some updates arrive later than others, if the algorithm wants that
 
+EMERGENCY_VOLUME = 30       # percent. The volume is not higher than this after an emergency stop
 EMERGENCY_TRACE_TIME = 500  # ms. The device explains an emergency stop with many messages. It is over if none follows
 
 NO_ANSWER = 'The FOC-Stim does not answer. Switch it off and on again, then press Start.'
@@ -78,11 +79,12 @@ def describe_emergency(messages: list[str]) -> str | None:
     return (f'The FOC-Stim has switched off its output for safety, because the current of electrode{electrode} '
             f'was suddenly much higher than it should be.\n\n'
             f'This happens when a loose electrode or cable suddenly makes contact, or touches another one. '
-            f'Check electrode{electrode} and its cable first. Then switch the FOC-Stim off and on again, '
-            f'and start with a low volume.')
+            f'Check electrode{electrode} and its cable first. Then switch the FOC-Stim off and on again.\n\n'
+            f'The volume is now {EMERGENCY_VOLUME}% or less, and does not increase by itself.')
 
 
 class FOCStimProtoDevice(QObject, OutputDevice):
+    emergency = Signal()    # the device has switched off its output for safety
     failed = Signal(str)    # why the signal has stopped by itself. The message is shown to the user
 
     def __init__(self):
@@ -200,6 +202,9 @@ class FOCStimProtoDevice(QObject, OutputDevice):
     def fail(self, message: str):
         """Stop because of a problem, and tell the user about the first one"""
         self.stop()
+        self.report(message)
+
+    def report(self, message: str):
         if not self.error:
             self.error = describe_emergency(self.debug_messages) or message
             self.failed.emit(self.error)
@@ -212,6 +217,8 @@ class FOCStimProtoDevice(QObject, OutputDevice):
             self._stop()
         finally:
             self.is_stopping = False
+        if self.debug_messages:
+            self.report('')     # also if the user was faster than the explanation of the device
 
     def _stop(self):
         self.emergency_timer.stop()
@@ -638,12 +645,14 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         logger.warning(notif.message)
         if self.debug_messages or describe_emergency([notif.message]):
             # The output is off already, and the device does not listen anymore. Only wait for the explanation.
+            if not self.debug_messages:
+                self.emergency.emit()
             self.debug_messages.append(notif.message)
             self.update_timer.stop()
             self.emergency_timer.start()
 
     def emergency_stop(self):
-        self.fail(NO_ANSWER)    # replaced by the explanation
+        self.stop()     # reports it
 
     def handle_notification_debug_as5311(self, notif: NotificationDebugAS5311):
         if self.teleplot:

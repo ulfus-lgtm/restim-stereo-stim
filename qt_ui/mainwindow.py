@@ -36,7 +36,7 @@ import net.buttplug_wsdm_client
 from qt_ui import resources
 from qt_ui.models.funscript_kit import FunscriptKitModel
 from qt_ui.models.script_mapping import ScriptMappingModel
-from device.focstim.proto_device import FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_HZ
+from device.focstim.proto_device import EMERGENCY_VOLUME, FOCStimProtoDevice, LSM6DSOX_SAMPLERATE_HZ
 from device.neostim.neostim_device import NeoStim
 from qt_ui.widgets.battery_progress_bar import BatteryProgressBar
 from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
@@ -644,6 +644,7 @@ class Window(QMainWindow, Ui_MainWindow):
                 self.output_device = output_device
                 self._set_playstate(PlayState.PLAYING)
                 self.output_device.disconnected.connect(self.signal_stop)
+                self.output_device.emergency.connect(self.lower_volume)
                 self.output_device.failed.connect(self.show_device_error)
 
                 output_device.new_as5311_sensor_data.connect(self.websocket_server.transmit_as5311_data)
@@ -667,6 +668,11 @@ class Window(QMainWindow, Ui_MainWindow):
                 self._set_playstate(PlayState.PLAYING)
         else:
             raise RuntimeError("Unknown device type")
+
+    def lower_volume(self):
+        """After an emergency stop, the next start must not be as strong as before"""
+        self.tab_volume.checkBox_ramp_enabled.setChecked(False)     # it also increases the volume while stopped
+        self.doubleSpinBox_volume.setValue(min(self.doubleSpinBox_volume.value(), EMERGENCY_VOLUME))
 
     def show_device_error(self, message: str):
         """Doesn't wait until the message is closed, because the caller is still busy with the device"""
