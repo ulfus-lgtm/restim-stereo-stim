@@ -62,7 +62,7 @@ class Ui_MainWindow(object):
         self.actionFile.setObjectName(u"actionFile")
         self.actionFile.setCheckable(True)
         icon2 = QIcon()
-        icon2.addFile(u":/restim/activity-1_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
+        icon2.addFile(u":/restim/mp3_poly.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         self.actionFile.setIcon(icon2)
         self.actionDevice = QAction(MainWindow)
         self.actionDevice.setObjectName(u"actionDevice")

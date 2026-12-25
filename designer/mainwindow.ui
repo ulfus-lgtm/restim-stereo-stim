@@ -397,7 +397,7 @@
    </property>
    <property name="icon">
     <iconset resource="../resources/restim.qrc">
-     <normaloff>:/restim/activity-1_poly.svg</normaloff>:/restim/activity-1_poly.svg</iconset>
+     <normaloff>:/restim/mp3_poly.svg</normaloff>:/restim/mp3_poly.svg</iconset>
    </property>
    <property name="text">
     <string>File</string>
