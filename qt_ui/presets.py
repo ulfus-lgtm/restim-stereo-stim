@@ -100,8 +100,9 @@ TAB_SETTINGS = {
     ],
 }
 
-# Highest volume for a new file, because it is not known yet how strong the file feels
-NEW_FILE_VOLUME = 10.0
+# Until this moment, the app started with a volume of 10%, and new files got presets with that volume.
+OLD_START_VOLUME = 10.0
+OLD_START_VOLUME_UNTIL = '2026-12-25T14:45:00'
 
 # Not in older presets. Loading those does not change these settings.
 NEW_SETTINGS = (settings.soft_file_smoothing, settings.soft_transition_smoothing)
@@ -177,6 +178,12 @@ def _upgrade(preset: Preset) -> Preset:
     return preset
 
 
+def _upgrade_start_volume(preset: Preset):
+    """Loading a preset still never raises the volume, so this only prevents that the volume goes down to 10%"""
+    if preset.volume == OLD_START_VOLUME and preset.saved_at < OLD_START_VOLUME_UNTIL:
+        preset.volume = settings.volume_default_level.get()
+
+
 def _convert_pulse_settings(preset: Preset, version: SignalVersion):
     """Calculate the pulse settings of a version from those of the previous version"""
     try:
@@ -215,6 +222,9 @@ class PresetStore:
             if data['format'] != FILE_FORMAT:
                 raise ValueError(f"unknown file format {data['format']}")
             self.presets = [_upgrade(Preset.from_dict(d)) for d in data['presets']]
+            if self.audio_path:
+                for preset in self.presets:
+                    _upgrade_start_volume(preset)
             self.last_used = str(data.get('last_used', ''))
         except FileNotFoundError:
             pass
@@ -411,7 +421,8 @@ def set_up_for_file(window, envelope: StereoEnvelope, name: str) -> tuple[list[P
     preset = capture(window, name)
     preset.pattern = PATTERN_NAME
     preset.pattern_velocity = 1.0
-    preset.volume = min(preset.volume, NEW_FILE_VOLUME)
+    # it is not known yet how strong the file feels
+    preset.volume = min(preset.volume, settings.volume_default_level.get())
 
     values = {
         settings.pulse_frequency: 200.0,    # with burst gap: 5 ms pause

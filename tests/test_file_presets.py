@@ -81,7 +81,7 @@ class TestFilePresets(FileTestCase):
         self.assertEqual((self.page.balance.value(), self.page.alternate.isChecked(), self.page.swap.isChecked()),
                          (0, False, False))
         self.assertEqual(self.window.tab_fourphase.b_power.value(), -3)
-        self.assertEqual(self.window.doubleSpinBox_volume.value(), 10)      # unknown file
+        self.assertEqual(self.window.doubleSpinBox_volume.value(), 30)      # unknown file
         self.assertIsNotNone(self.window.motion_4.active_stereo_pairs())
         self.assertFalse(os.path.exists('presets.json'))
 
@@ -108,6 +108,27 @@ class TestFilePresets(FileTestCase):
         self.window.doubleSpinBox_volume.setValue(4)
         self.open(path)
         self.assertEqual(self.window.doubleSpinBox_volume.value(), 4)
+
+    def test_old_start_volume(self):
+        """New files used to get a volume of 10%"""
+        path = self.audio('a.wav')
+        self.open(path)
+        file = os.path.join(self.dir, 'a.presets.json')
+        with open(file) as f:
+            data = json.load(f)
+        for saved_at, volume, start, expected in (
+                ('2026-12-23T19:26:57', 10, 30, 30),
+                ('2026-12-23T19:26:57', 10, 5, 5),      # never raised
+                ('2026-12-23T19:26:57', 12, 30, 12),    # chosen by the user
+                ('2026-12-26T12:00:00', 10, 30, 10)):   # also
+            for preset in data['presets']:
+                preset.update(saved_at=saved_at, volume=volume)
+            with open(file, 'w') as f:
+                json.dump(data, f)
+            self.page.open_file('')
+            self.window.doubleSpinBox_volume.setValue(start)
+            self.open(path)
+            self.assertEqual(self.window.doubleSpinBox_volume.value(), expected)
 
     def test_every_file_has_its_own_presets(self):
         a, b = self.audio('a.wav'), self.audio('b.wav', 700, 700)
