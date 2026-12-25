@@ -26,9 +26,6 @@ class Side:
     average: float              # level, [0, 1]
     low: float                  # the level is between low and high for 90% of the time
     high: float
-    frequency: float | None     # Hz, the strongest tone. None if it is silent or unknown
-    frequency_low: float | None     # the frequency is between low and high for 80% of the time
-    frequency_high: float | None
     rhythm: float | None        # pulses per second, None if there is no regular rhythm
 
 
@@ -54,7 +51,6 @@ class FileAnalysis:
     curve_left: Curve           # points at equal distances, for the entire file
     curve_right: Curve
     rises: list[float]          # when it suddenly gets stronger than it was in the time before, in seconds
-    has_frequencies: bool       # False for files that were converted before frequencies were stored
 
     def step_at(self, position: float) -> Step:
         return self.steps[int(np.clip(position / STEP_SECONDS, 0, len(self.steps) - 1))]
@@ -67,13 +63,10 @@ class FileAnalysis:
         return self.steps[int(np.argmax(levels))]
 
 
-def analyze(left: np.ndarray, right: np.ndarray, rate: float,
-            frequencies: np.ndarray | None = None, points_per_frequency: int = 1) -> FileAnalysis:
+def analyze(left: np.ndarray, right: np.ndarray, rate: float) -> FileAnalysis:
     """
-    :param left, right:     levels [0, 1]
-    :param rate:            levels per second
-    :param frequencies:     strongest tone in Hz, NaN if silent. One row for each channel, or None if unknown
-    :param points_per_frequency: number of levels for each value in frequencies
+    :param left, right: levels [0, 1]
+    :param rate:        levels per second
     """
     n = len(left)
     size = round(STEP_SECONDS * rate)
@@ -84,31 +77,13 @@ def analyze(left: np.ndarray, right: np.ndarray, rate: float,
     steps = []
     for start, end in zip(borders, borders[1:]):
         sides = []
-        for i, levels in enumerate((left[start:end], right[start:end])):
+        for levels in (left[start:end], right[start:end]):
             low, high = np.percentile(levels, (5, 95))
-            tones = None, None, None
-            if frequencies is not None:
-                a = start // points_per_frequency
-                b = max(a + 1, end // points_per_frequency)
-                tones = _typical_frequency(frequencies[i, a:b], [left, right][i][a * points_per_frequency:],
-                                           points_per_frequency)
-            sides.append(Side(float(np.mean(levels)), float(low), float(high), *tones, _rhythm(levels, rate)))
+            sides.append(Side(float(np.mean(levels)), float(low), float(high), _rhythm(levels, rate)))
         steps.append(Step(start / rate, end / rate, *sides))
 
     return FileAnalysis(n / rate, steps, _curve(left, rate), _curve(right, rate),
-                        _rises(np.maximum(left, right), rate), frequencies is not None)
-
-
-def _typical_frequency(frequencies: np.ndarray, levels: np.ndarray, points: int) -> tuple:
-    """The median, lowest and highest 10%, where loud moments count more"""
-    weights = np.array([np.mean(levels[i * points:(i + 1) * points] ** 2) if i * points < len(levels) else 0
-                        for i in range(len(frequencies))])
-    valid = np.isfinite(frequencies) & (weights > QUIET ** 2)
-    if not np.any(valid):
-        return None, None, None
-    order = np.argsort(frequencies[valid])
-    total = np.cumsum(weights[valid][order])
-    return tuple(float(frequencies[valid][order][np.searchsorted(total, total[-1] * part)]) for part in (.5, .1, .9))
+                        _rises(np.maximum(left, right), rate))
 
 
 def _rhythm(levels: np.ndarray, rate: float) -> float | None:

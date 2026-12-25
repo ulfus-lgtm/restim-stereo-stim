@@ -25,11 +25,6 @@ def describe_side(side: Side) -> str:
     parts = [f'{side.average:.0%}']
     if side.high - side.low >= 0.05:
         parts[0] += f' on average, between {side.low:.0%} and {side.high:.0%}'
-    if side.frequency is not None:
-        if side.frequency_high > side.frequency_low * 1.05:
-            parts.append(f'{side.frequency_low:.0f} to {side.frequency_high:.0f} Hz')
-        else:
-            parts.append(f'{side.frequency:.0f} Hz')
     if side.rhythm is not None:
         parts.append(f'{side.rhythm:.1f} pulses per second' if side.rhythm > 0.95 else
                      f'a pulse every {1 / side.rhythm:.{0 if side.rhythm < 0.2 else 1}f} s')
@@ -51,9 +46,7 @@ class FileChart(QWidget):
         self.plot = _Plot()
         self.plot.setToolTip('Level: how strong each channel of the file is, compared to its loudest parts.\n'
                              'The line is the average, the shaded area shows how far it swings.\n'
-                             'Swap, balance, alternating and smoothing are not included.\n\n'
-                             'Base frequency: the strongest tone in the file. A stereostim box would play it,\n'
-                             'but Restim uses the carrier frequency from the pulse settings.')
+                             'Swap, balance, alternating and smoothing are not included.')
         self.label = QLabel()
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
@@ -104,7 +97,7 @@ class _Plot(QWidget):
         self.hover_changed = lambda: None
         self.position_x: int | None = None      # pixels
         self.picture: QPixmap | None = None
-        self.setMinimumHeight(300)
+        self.setMinimumHeight(260)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
 
@@ -188,10 +181,10 @@ class _Plot(QWidget):
         return color
 
     def _areas(self) -> list[QRectF]:
-        """The left level, right level, frequency and rhythm"""
+        """The left level, right level and rhythm"""
         line = QFontMetricsF(self.font()).height()
-        weights = (1.3, 1.3, 1, 1)
-        free = self.height() - 5 * line - self.MARKER - 3 * self.GAP - 4
+        weights = (1.3, 1.3, 1)
+        free = self.height() - 4 * line - self.MARKER - 2 * self.GAP - 4
         areas, y = [], self.MARKER
         for weight in weights:
             y += line
@@ -220,20 +213,6 @@ class _Plot(QWidget):
 
         legend = [(left, 'left'), (right, 'right')]
         area = areas[2]
-        self._draw_title(painter, area, 'base frequency, Hz', legend)
-        highest = [side.frequency_high for step in analysis.steps for side in (step.left, step.right)
-                   if side.frequency is not None]
-        if highest:
-            top = max(highest) * 1.1
-            self._draw_grid(painter, area, [(value / top, f'{value:g}') for value in _round_values(top)])
-            self._draw_steps(painter, area, legend, lambda side: side.frequency, lambda value: value / top,
-                             lambda side: (side.frequency_low, side.frequency_high))
-        else:
-            self._draw_grid(painter, area, [(0, '')])
-            self._draw_text(painter, area, 'silent' if analysis.has_frequencies else
-                            'not in this file, convert the audio file again to add it')
-
-        area = areas[3]
         self._draw_title(painter, area, 'rhythm, pulses per second', legend)
         rhythms = [side.rhythm for step in analysis.steps for side in (step.left, step.right) if side.rhythm is not None]
         if rhythms:
@@ -243,7 +222,7 @@ class _Plot(QWidget):
             if len(values) > 4:
                 values = [v for v in values if v in (.1, 1, 10)]
             self._draw_grid(painter, area, [(scale(v), f'{v:g}') for v in values], base=True)
-            self._draw_steps(painter, area, legend, lambda side: side.rhythm, scale)
+            self._draw_rhythm(painter, area, legend, scale)
         else:
             self._draw_grid(painter, area, [(0, '')])
             self._draw_text(painter, area, 'no regular rhythm')
@@ -316,37 +295,23 @@ class _Plot(QWidget):
         painter.setPen(QPen(color, 2, j=Qt.PenJoinStyle.RoundJoin))
         painter.drawPolyline(QPolygonF(points(curve.average)))
 
-    def _draw_steps(self, painter, area, sides, value_of, scale, range_of=None):
+    def _draw_rhythm(self, painter, area, sides, scale):
         for i, (color, _) in enumerate(sides):
-            values = [(self._x(step.start), self._x(step.end), (step.left, step.right)[i]) for step in self.analysis.steps]
-            values = [(a, b, side) for a, b, side in values if value_of(side) is not None]
-            y = lambda value: area.bottom() - scale(value) * area.height()
-            if range_of:
-                shade = QColor(color)
-                shade.setAlphaF(.18)
-                for a, b, side in values:
-                    low, high = range_of(side)
-                    painter.fillRect(QRectF(a, y(high), b - a, y(low) - y(high)), shade)
-
             path = QPainterPath()
             previous = None
-            for a, b, side in values:
-                if previous is not None and abs(previous - a) < .01:
-                    path.lineTo(a, y(value_of(side)))
-                else:
-                    path.moveTo(a, y(value_of(side)))
-                path.lineTo(b, y(value_of(side)))
-                previous = b
+            for step in self.analysis.steps:
+                rhythm = (step.left, step.right)[i].rhythm
+                if rhythm is not None:
+                    y = area.bottom() - scale(rhythm) * area.height()
+                    if previous == step.start:
+                        path.lineTo(self._x(step.start), y)
+                    else:
+                        path.moveTo(self._x(step.start), y)
+                    path.lineTo(self._x(step.end), y)
+                    previous = step.end
             line = QColor(color)
             if i == 0:
                 line.setAlphaF(.55)     # wide, so it can be seen behind the other
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(line, 5 if i == 0 else 1.8, c=Qt.PenCapStyle.FlatCap, j=Qt.PenJoinStyle.MiterJoin))
             painter.drawPath(path)
-
-
-def _round_values(maximum: float) -> list[float]:
-    """0 and up to three round numbers below the maximum"""
-    magnitude = 10 ** math.floor(math.log10(maximum))
-    step = next(s * magnitude for s in (.2, .25, .5, 1, 2, 5) if maximum / (s * magnitude) < 4)
-    return [i * step for i in range(int(maximum / step) + 1)]

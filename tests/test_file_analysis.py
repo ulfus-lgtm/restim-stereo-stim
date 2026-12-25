@@ -1,26 +1,22 @@
 """The chart on the File page, and the numbers in it"""
-import gzip
-import json
 import os
 import time
 import unittest
 from unittest import mock
 
 import numpy as np
-import soundfile as sf
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QScrollArea
 
 from test_file_presets import FileTestCase
-from window_test_case import TMP, app
+from window_test_case import app
 
 from qt_ui.mainwindow import PlayState
 from qt_ui.widgets import file_chart
-from stim_math import stereo_file
 from stim_math.file_analysis import analyze
-from stim_math.stereo_envelope import StereoEnvelope, load_stereo_envelope
+from stim_math.stereo_envelope import StereoEnvelope
 
 RATE = 200
 
@@ -99,43 +95,6 @@ class TestAnalysis(unittest.TestCase):
         np.testing.assert_allclose(curve.high, .8)
 
 
-class TestFrequencies(unittest.TestCase):
-    def write(self, seconds=65):
-        rate = 11025
-        t = np.arange(seconds * rate) / rate
-        left = np.sin(2 * np.pi * np.where(t < 30, 500, 800) * t)
-        right = np.where(t < 30, 0, np.sin(2 * np.pi * 1000 * t))
-        path = os.path.join(TMP, 'frequencies.wav')
-        sf.write(path, np.column_stack((left, right)), rate)
-        return path
-
-    def test_for_every_step(self):
-        path = self.write()
-        output = stereo_file.convert(path)
-        for envelope in (load_stereo_envelope(path), stereo_file.load(output)):
-            a = envelope.analyze()
-            self.assertTrue(a.has_frequencies)
-            self.assertEqual([round(s.left.frequency, -1) for s in a.steps], [500, 800, 800])
-            self.assertEqual([s.right.frequency and round(s.right.frequency, -1) for s in a.steps], [None, 1000, 1000])
-
-    def test_files_that_were_converted_before(self):
-        output = stereo_file.convert(self.write(5))
-        with gzip.open(output) as f:
-            data = json.loads(f.read())
-        for frequencies, valid in ((None, True), ([[1], [2]], False), ('x', False)):
-            data['frequencies'] = frequencies
-            if frequencies is None:
-                del data['frequencies']
-            with gzip.open(output, 'wb') as f:
-                f.write(json.dumps(data).encode())
-            if valid:
-                a = stereo_file.load(output).analyze()
-                self.assertFalse(a.has_frequencies)
-                self.assertIsNone(a.steps[0].left.frequency)
-            else:
-                self.assertRaises(stereo_file.StereoEnvelopeError, stereo_file.load, output)
-
-
 class TestChart(FileTestCase):
     def setUp(self):
         super().setUp()
@@ -149,8 +108,7 @@ class TestChart(FileTestCase):
     def show_file(self, seconds=90):
         """A long file, without waiting until it is analyzed"""
         t = timeline(seconds)
-        frequencies = np.array([np.full(seconds, 500.), np.full(seconds, 700.)])
-        envelope = StereoEnvelope(pulses(t, 2, .1, .3, .5), np.where(t < 30, .2, .8), RATE, 500, 700, None, frequencies)
+        envelope = StereoEnvelope(pulses(t, 2, .1, .3, .5), np.where(t < 30, .2, .8), RATE, 500, 700)
         self.page.path = 'x.mp3'
         self.page.file_loaded('x.mp3', envelope, envelope.analyze())
         app.processEvents()
@@ -184,8 +142,8 @@ class TestChart(FileTestCase):
         self.assertIn('Suddenly stronger (▼) at 0:30', summary)
         self.point_at(self.plot.width() / 2)
         self.assertEqual(self.chart.label.text().split('\n'), [
-            '0:30 to 1:00', 'left: 20% on average, between 10% and 30%, 500 Hz, 2.0 pulses per second',
-            'right: 80%, 700 Hz'])
+            '0:30 to 1:00', 'left: 20% on average, between 10% and 30%, 2.0 pulses per second',
+            'right: 80%'])
         self.point_at(5)        # next to the plot
         self.assertEqual(self.chart.label.text(), summary)
         self.point_at(self.plot.width() / 2)
@@ -219,9 +177,8 @@ class TestChart(FileTestCase):
 
     def test_draw_unusual_files(self):
         silent = np.zeros(40 * RATE)
-        for left, right, frequencies in ((silent, silent, None), (silent, silent, np.full((2, 40), np.nan)),
-                                         (silent[:1], silent[:1], None), (silent + 1, silent, np.full((2, 40), 20.))):
-            self.chart.set_analysis(analyze(left, right, RATE, frequencies, RATE))
+        for left, right in ((silent, silent), (silent[:1], silent[:1]), (silent + 1, silent)):
+            self.chart.set_analysis(analyze(left, right, RATE))
             for size in ((300, 200), (900, 500)):
                 self.plot.resize(*size)
                 self.assertFalse(self.plot.grab().isNull())
@@ -249,10 +206,6 @@ class TestChart(FileTestCase):
 
 
 class TestTexts(unittest.TestCase):
-    def test_round_values(self):
-        for maximum, expected in ((880, [0, 500]), (1300, [0, 500, 1000]), (22, [0, 10, 20]), (100, [0, 50, 100])):
-            self.assertEqual(file_chart._round_values(maximum), expected)
-
     def test_time(self):
         self.assertEqual([file_chart.format_time(t) for t in (0, 59.6, 61, 7312)], ['0:00', '1:00', '1:01', '121:52'])
 
