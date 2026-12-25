@@ -13,7 +13,7 @@ import zlib
 
 import numpy as np
 
-from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
+from stim_math.stereo_envelope import POINTS_PER_FREQUENCY, StereoEnvelope, StereoEnvelopeError, load_stereo_envelope
 
 EXTENSION = '.rstim'
 FORMAT = 'restim stereo'
@@ -64,6 +64,13 @@ def _decode(curve: dict, points: int, scale: int) -> np.ndarray:
     return np.interp(np.arange(points), index, v)
 
 
+def _decode_frequencies(rows: list, points: int) -> np.ndarray:
+    frequencies = np.array(rows, dtype=float)       # null becomes NaN
+    if frequencies.shape != (2, math.ceil(points / POINTS_PER_FREQUENCY)) or np.any(np.isinf(frequencies)):
+        raise ValueError('invalid frequencies')
+    return frequencies
+
+
 def save(envelope: StereoEnvelope, path: str, source: str = ''):
     data = {
         'format': FORMAT,
@@ -76,6 +83,9 @@ def save(envelope: StereoEnvelope, path: str, source: str = ''):
         'left': _encode(envelope.left, LEVEL_TOLERANCE, LEVEL_SCALE),
         'right': _encode(envelope.right, LEVEL_TOLERANCE, LEVEL_SCALE),
         'phase': None if envelope.phase is None else _encode(envelope.phase, PHASE_TOLERANCE, PHASE_SCALE),
+        # not in older files
+        'frequencies': None if envelope.frequencies is None else
+            [[None if np.isnan(x) else round(x) for x in row] for row in envelope.frequencies.tolist()],
     }
     tmp = path + '.tmp'
     try:
@@ -119,7 +129,8 @@ def load(path: str, tau: float = 355e-6) -> StereoEnvelope:
             np.clip(_decode(data['left'], points, LEVEL_SCALE), 0, 1),
             np.clip(_decode(data['right'], points, LEVEL_SCALE), 0, 1),
             rate, carriers[0], carriers[1],
-            None if data['phase'] is None else _decode(data['phase'], points, PHASE_SCALE))
+            None if data['phase'] is None else _decode(data['phase'], points, PHASE_SCALE),
+            None if data.get('frequencies') is None else _decode_frequencies(data['frequencies'], points))
     except (KeyError, IndexError, TypeError, ValueError, OverflowError) as e:
         raise StereoEnvelopeError(f'the file is damaged: {e!r}')
 

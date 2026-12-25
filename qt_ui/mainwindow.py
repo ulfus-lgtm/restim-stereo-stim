@@ -284,6 +284,7 @@ class Window(QMainWindow, Ui_MainWindow):
         self.file_preset_widget.changed.connect(self.preset_widget.refresh)
         self.page_file.file_selected.connect(self.file_selected)
         self.page_file.file_opened.connect(self.file_opened)
+        self.page_file.is_playing = self.is_playing_file
         if self.page_file.path:
             self.select_pattern(PATTERN_NAME)
 
@@ -577,6 +578,10 @@ class Window(QMainWindow, Ui_MainWindow):
         self.graphicsView_threephase.set_stereo_file(self.motion_3.active_stereo_pairs() is not None)
         self.motion_4.set_pattern(pattern)
 
+    def is_playing_file(self) -> bool:
+        motion = self.motion_4 if active_mode() == DeviceType.FOCSTIM_FOUR_PHASE else self.motion_3
+        return self.playstate == PlayState.PLAYING and motion.active_stereo_pairs() is not None
+
     def signal_start_stop(self):
         if self.playstate == PlayState.STOPPED:
             self.signal_start()
@@ -802,5 +807,7 @@ def run():
     app.setDesktopFileName(wayland_app_id)
     app.setApplicationName(wayland_app_id)
     win = Window()
+    # the File page is tall. Leave some space for the title bar
+    win.resize(win.width(), max(win.height(), min(1080, win.screen().availableGeometry().height() - 40)))
     win.show()
     sys.exit(app.exec())

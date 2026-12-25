@@ -4,16 +4,19 @@ import threading
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
-    QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget
+    QAbstractSlider, QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QFrame, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QSpinBox, QVBoxLayout, QWidget
 )
 
 from qt_ui import settings
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.file_dialog import FileDialog
+from qt_ui.widgets.file_chart import FileChart
 from stim_math import stereo_file
+from stim_math.file_analysis import FileAnalysis
 from stim_math.signal_version import SignalVersion
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError
 from stim_math.stereo_pairs import StereoPairs
@@ -42,12 +45,13 @@ def active_mode() -> DeviceType | None:
 
 class EnvelopeLoader(QObject):
     """Analyze audio files in the background, because long files take a while."""
-    finished = Signal(str, object)      # path, StereoEnvelope or error message
+    finished = Signal(str, object, object)      # path, StereoEnvelope or error message, FileAnalysis or None
 
     def load(self, path: str, tau: float):
         threading.Thread(target=self._run, args=(path, tau), daemon=True).start()
 
     def _run(self, path, tau):
+        analysis = None
         try:
             result = stereo_file.load(path, tau)
             _ = result.smoothed     # calculate it here, because it is slow for long files
@@ -56,8 +60,13 @@ class EnvelopeLoader(QObject):
         except Exception as e:
             logger.exception(f'cannot analyze {path}')
             result = f'cannot analyze the file: {e!r}'
+        else:
+            try:
+                analysis = result.analyze()
+            except Exception:
+                logger.exception(f'no chart for {path}')    # the file can be played without it
         try:
-            self.finished.emit(path, result)
+            self.finished.emit(path, result, analysis)
         except RuntimeError:
             pass    # the application was closed in the meantime
 
@@ -98,6 +107,20 @@ def _size(path: str) -> str:
     return f'{size / 1e6:.1f} MB' if size >= 1e6 else f'{size / 1e3:.0f} KB'
 
 
+class WheelGuard(QObject):
+    """The mouse wheel scrolls the page, and never changes a control that happens to be under the mouse"""
+    def install(self, widget: QWidget):
+        for cls in (QAbstractSlider, QAbstractSpinBox, QComboBox):
+            for control in widget.findChildren(cls):
+                control.installEventFilter(self)
+
+    def eventFilter(self, control, event):
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()      # so the page gets it
+            return True
+        return False
+
+
 class FilePage(QWidget):
     """Play a stereostim audio file, and select how the electrodes are used."""
 
@@ -111,6 +134,7 @@ class FilePage(QWidget):
         self.stereo_pairs = StereoPairs()
         self.path = ''
         self.opened_by_user = False
+        self.is_playing = lambda: False     # is the file played by the device? Set by the main window
         self.loader = EnvelopeLoader(self)
         self.loader.finished.connect(self.file_loaded)
         self.converter = Converter(self)
@@ -161,6 +185,8 @@ class FilePage(QWidget):
             'How long any other change takes, for example of the balance, or when alternating.\n'
             'Changes in the file are delayed and smoothed by this too.')
 
+        self.chart = FileChart()
+
         self.level_left = QProgressBar(maximum=100, textVisible=False)
         self.level_right = QProgressBar(maximum=100, textVisible=False)
 
@@ -176,13 +202,21 @@ class FilePage(QWidget):
             box = QGroupBox(title)
             layout = QFormLayout(box)
             layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-            self.layout().addWidget(box)
+            self.content.addWidget(box)
             return layout
 
-        QVBoxLayout(self)
+        scroll_area = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        scroll_area.setWidget(QWidget())
+        self.content = QVBoxLayout(scroll_area.widget())
+        QVBoxLayout(self).addWidget(scroll_area)
+        self.layout().setContentsMargins(0, 0, 0, 0)
+
         layout = group('File')
         layout.addRow(row(self.button_open, self.button_close, self.button_convert))
         layout.addRow(self.label_file)
+        self.chart_group = QGroupBox('What is in the file')
+        QVBoxLayout(self.chart_group).addWidget(self.chart)
+        self.content.addWidget(self.chart_group, stretch=1)
         layout = group('Mode')
         layout.addRow(row(*self.mode_buttons.values()))
         layout.addRow(self.label_mode)
@@ -195,7 +229,9 @@ class FilePage(QWidget):
         self.soft_group = layout.parentWidget()
         layout.addRow('smooth the file', row(self.file_smoothing_slider, self.file_smoothing))
         layout.addRow('smooth transitions', row(self.transition_smoothing_slider, self.transition_smoothing))
-        self.layout().addStretch()
+        self.content.addStretch()
+        self.wheel_guard = WheelGuard(self)
+        self.wheel_guard.install(scroll_area.widget())
 
         self.button_open.clicked.connect(self.choose_file)
         self.button_close.clicked.connect(lambda: self.open_file(''))
@@ -262,7 +298,8 @@ class FilePage(QWidget):
         self.file_selected.emit(path)
 
     def add_presets(self, widget: QWidget):
-        self.layout().insertWidget(self.layout().count() - 1, widget)
+        self.content.insertWidget(self.content.count() - 1, widget)
+        self.wheel_guard.install(widget)
 
     def choose_file(self):
         dialog = FileDialog(self)
@@ -307,6 +344,8 @@ class FilePage(QWidget):
         self.path = path
         self.opened_by_user = False
         self.button_close.setEnabled(bool(path))
+        self.chart.set_analysis(None)
+        self.chart_group.setVisible(bool(path))
         if path:
             self.stereo_pairs.muted = True
             self.label_file.setText(f'Loading {os.path.basename(path)}…')
@@ -315,19 +354,22 @@ class FilePage(QWidget):
             self.stereo_pairs.set_source(None, time.time())
             self.label_file.setText("No file. The pattern 'audio file' has a constant level.")
 
-    def file_loaded(self, path: str, result):
+    def file_loaded(self, path: str, result, analysis: FileAnalysis | None):
         if path != self.path:
             return      # another file was selected in the meantime
         name = os.path.basename(path)
         if isinstance(result, StereoEnvelope):
             self.stereo_pairs.set_source(result, time.time())
             self.label_file.setText(f'{name}\n{self.describe(result)}')
+            self.chart.set_analysis(analysis)
+            self.chart_group.setVisible(analysis is not None)
             if self.opened_by_user:
                 self.opened_by_user = False
                 self.file_opened.emit(path, result)
         else:
             logger.error(f'{path}: {result}')
             self.label_file.setText(f'{name}: {result}\nThere is no output.')
+            self.chart_group.hide()
 
     @staticmethod
     def describe(envelope: StereoEnvelope) -> str:
@@ -356,6 +398,9 @@ class FilePage(QWidget):
             left, right = self.stereo_pairs.levels(time.time())
             self.level_left.setValue(round(left * 100))
             self.level_right.setValue(round(right * 100))
+            envelope = self.stereo_pairs.envelope
+            playing = envelope is not None and self.is_playing()
+            self.chart.set_position(self.stereo_pairs.position(time.time()) % envelope.duration if playing else None)
 
     def load_settings(self):
         """Everything except the file, which is loaded once with load_last_file()"""

@@ -12,8 +12,11 @@ from functools import cached_property
 import numpy as np
 import soundfile as sf
 
+from stim_math.file_analysis import FileAnalysis, analyze
+
 HOP_SECONDS = 0.005             # time resolution of the envelope
 CARRIER_WINDOW_SECONDS = 1.0
+POINTS_PER_FREQUENCY = round(CARRIER_WINDOW_SECONDS / HOP_SECONDS)
 PHASE_WINDOW_HOPS = 4
 MAX_BEAT_HZ = 50                # the phase is meaningless if the frequencies differ more
 SILENCE = 1e-3
@@ -34,6 +37,9 @@ class StereoEnvelope:
     # Phase between left and right in radians, not wrapped. None if they are unrelated.
     # Channels that share an electrode add up or cancel out there, depending on the phase.
     phase: np.ndarray | None = None
+    # Strongest tone in Hz, for every POINTS_PER_FREQUENCY points. One row for each channel, NaN if it is silent.
+    # None if unknown.
+    frequencies: np.ndarray | None = None
 
     @property
     def duration(self) -> float:
@@ -78,6 +84,9 @@ class StereoEnvelope:
             phase = np.unwrap(np.angle(smooth(wave)))
         return StereoEnvelope(np.clip(smooth(self.left), 0, 1), np.clip(smooth(self.right), 0, 1),
                               self.rate, self.carrier_left, self.carrier_right, phase)
+
+    def analyze(self) -> FileAnalysis:
+        return analyze(self.left, self.right, self.rate, self.frequencies, POINTS_PER_FREQUENCY)
 
     def window(self, position: float, sigma: float) -> tuple:
         """
@@ -158,7 +167,6 @@ def load_stereo_envelope(path: str, tau: float = 355e-6) -> StereoEnvelope:
 def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
     samplerate = f.samplerate
     hop = max(1, round(samplerate * HOP_SECONDS))
-    hops_per_block = round(CARRIER_WINDOW_SECONDS / HOP_SECONDS)
 
     kernel = np.exp(-np.arange(int(8 * tau * samplerate) + 1) / (tau * samplerate))
     kernel /= np.sum(kernel)
@@ -169,8 +177,9 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
     carrier = [None, None]
     phase_history = np.zeros((2, (PHASE_WINDOW_HOPS - 1) * hop))
     phases = []
+    all_frequencies = []
 
-    for block in f.read_blocks(hop * hops_per_block):
+    for block in f.read_blocks(hop * POINTS_PER_FREQUENCY):
         block = np.nan_to_num(block, nan=0, posinf=0, neginf=0)
         block = block[:, [0, min(1, block.shape[1] - 1)]].T     # mono plays on both sides
 
@@ -180,6 +189,7 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
 
         padding = -filtered.shape[1] % hop
         frequencies = [_dominant_frequency(x, samplerate) for x in block]
+        all_frequencies.append(frequencies)
         for i in range(2):
             energy = float(np.sum(block[i] ** 2))
             if energy > loudest[i]:
@@ -214,7 +224,7 @@ def _analyze(f: _SequentialSoundFile, tau: float) -> StereoEnvelope:
     # not the maximum, because a single click would make the entire file weaker
     envelope = np.clip(envelope / np.percentile(audible, 99), 0, 1)
     return StereoEnvelope(envelope[0], envelope[1], samplerate / hop, carrier[0], carrier[1],
-                          _unwrap(np.hstack(phases)))
+                          _unwrap(np.hstack(phases)), np.array(all_frequencies, dtype=float).T)
 
 
 def _unwrap(phase: np.ndarray) -> np.ndarray | None:
