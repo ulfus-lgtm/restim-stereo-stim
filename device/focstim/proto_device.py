@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import time
 import datetime
 import os
@@ -52,12 +53,38 @@ GLIDE_MAX = 100         # ms, after updates were skipped
 REFRESH_SECONDS = 1     # repeat values that did not change
 JITTER_FACTOR = 0.5     # glide longer if some updates arrive later than others, if the algorithm wants that
 
+EMERGENCY_TRACE_TIME = 500  # ms. The device explains an emergency stop with many messages. It is over if none follows
+
+NO_ANSWER = 'The FOC-Stim does not answer. Switch it off and on again, then press Start.'
+CONNECTION_LOST = ('The connection to the FOC-Stim was lost. '
+                   'Check the cable, and if the FOC-Stim is switched on. Then press Start.')
+INCOMPATIBLE = 'This version of Restim does not work with the firmware of the FOC-Stim.'
+
 LSM6DSOX_SAMPLERATE_HZ = 104
 LSM6DSOX_ACC_FULLSCALE = 4
 LSM6DSOX_GYR_FULLSCALE = 500
 
 
+def describe_emergency(messages: list[str]) -> str | None:
+    """Explain why the device has switched off its output. None if it did not."""
+    text = '\n'.join(messages)
+    if 'Current limit exceeded' not in text:
+        return None
+    electrode = ''
+    match = re.search(r'currents were:((?: +-?\d+\.\d+)+)', text)
+    if match:
+        currents = [abs(float(x)) for x in match[1].split()]
+        electrode = ' ' + 'ABCD'[currents.index(max(currents))] if len(currents) <= 4 else ''
+    return (f'The FOC-Stim has switched off its output for safety, because the current of electrode{electrode} '
+            f'was suddenly much higher than it should be.\n\n'
+            f'This happens when a loose electrode or cable suddenly makes contact, or touches another one. '
+            f'Check electrode{electrode} and its cable first. Then switch the FOC-Stim off and on again, '
+            f'and start with a low volume.')
+
+
 class FOCStimProtoDevice(QObject, OutputDevice):
+    failed = Signal(str)    # why the signal has stopped by itself. The message is shown to the user
+
     def __init__(self):
         super().__init__()
         self.transport = None
@@ -70,6 +97,13 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         self.teleplot = None
         self.notification_log = None
         self.dump_notifications = False
+        self.is_stopping = False
+        self.error = ''
+        self.debug_messages = []
+        self.emergency_timer = QTimer()
+        self.emergency_timer.setSingleShot(True)
+        self.emergency_timer.setInterval(EMERGENCY_TRACE_TIME)
+        self.emergency_timer.timeout.connect(self.emergency_stop)
 
         self.firmware = ResponseFirmwareVersion()
         self.capabilities = ResponseCapabilitiesGet()
@@ -163,7 +197,24 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         else:
             self.on_connection_error()
 
+    def fail(self, message: str):
+        """Stop because of a problem, and tell the user about the first one"""
+        self.stop()
+        if not self.error:
+            self.error = describe_emergency(self.debug_messages) or message
+            self.failed.emit(self.error)
+
     def stop(self):
+        if self.is_stopping:
+            return      # closing a lost connection causes more errors, which end up here again
+        self.is_stopping = True
+        try:
+            self._stop()
+        finally:
+            self.is_stopping = False
+
+    def _stop(self):
+        self.emergency_timer.stop()
         self.update_timer.stop()
         # self.set_timestamp_timer.stop()
         self.clear_dirty_params_timer.stop()
@@ -230,7 +281,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         logger.info("get firmware version...")
         def on_firmware_timeout(id):
             logger.error("timeout requesting firmware version")
-            self.stop()
+            self.fail(NO_ANSWER)
 
         def on_firmware_response(response: Response):
             # TODO: check for error
@@ -241,14 +292,14 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
             if got_version.branch != FOCSTIM_VERSION_BRANCH:
                 logger.error(f"incompatible FOC-Stim firmware branch. Got '{got_version.branch}' expected '{FOCSTIM_VERSION_BRANCH}'")
-                self.stop();
-            if got_version.major == FOCSTIM_VERSION_MAJOR and got_version.minor >= FOCSTIM_VERSION_MINIMUM_MINOR:
+                self.fail(INCOMPATIBLE)
+            elif got_version.major == FOCSTIM_VERSION_MAJOR and got_version.minor >= FOCSTIM_VERSION_MINIMUM_MINOR:
                 self.get_capabilities()
             else:
                 logger.error(f"incompatible FOC-Stim version. "
                              f"Found {got_version.major}.{got_version.minor}.{got_version.revision}. "
                              f"Needs >= '{FOCSTIM_VERSION_MAJOR}.{FOCSTIM_VERSION_MINIMUM_MINOR}.0'.")
-                self.stop()
+                self.fail(INCOMPATIBLE)
 
         fut = self.api.request_firmware_version()
         fut.set_timeout(TIMEOUT_SETUP)
@@ -259,7 +310,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         logger.info("get device capabilities...")
         def on_capabilities_timeout(id):
             logger.error("timeout requesting capabilities")
-            self.stop()
+            self.fail(NO_ANSWER)
 
         def on_capabilities_response(response: Response):
             # TODO: check error
@@ -280,7 +331,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
         def on_lsm6dsox_timeout(id):
             logger.error("timeout requesting capabilities")
-            self.stop()
+            self.fail(NO_ANSWER)
 
         def on_lsm6dsox_response(response: Response):
             s = google.protobuf.text_format.MessageToString(response.response_lsm6dsox_start, as_one_line=True,
@@ -304,13 +355,13 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
         def on_signal_start_timeout(id):
             logger.error("timeout starting signal")
-            self.stop()
+            self.fail(NO_ANSWER)
 
         def on_signal_start_response(response: Response):
             if response.HasField("error"):
                 s = google.protobuf.text_format.MessageToString(response.error, as_one_line=True, print_unknown_fields=True)
                 logger.error(s)
-                self.stop()
+                self.fail(f'The FOC-Stim cannot start the signal: {s}')
             else:
                 logger.info("signal generation started!")
                 self.start_transmit_loop()
@@ -334,14 +385,19 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         self.update_timer.start()
 
     def on_connection_error(self):
+        if self.is_stopping:
+            return
         logger.error(f"connection error: {self.transport.errorString()}")
-        self.stop()
+        self.fail(CONNECTION_LOST if self.api else
+                  f'Cannot connect to the FOC-Stim: {self.transport.errorString()}.\n\n'
+                  'Check that it is switched on and connected, and that the right port or address '
+                  'is selected in the preferences.')
 
     def generic_timeout(self, id):
         if self.transport.isOpen():
             logger.error(f"FOC-Stim request {id} timed out")
             logger.error(f"pending requests: f{self.api.pending_requests.keys()}")
-            self.stop()
+            self.fail(NO_ANSWER)
 
     def transmit_dirty_params(self, interval=30):
         if self.teleplot:
@@ -451,7 +507,7 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
     def handle_notification_boot(self, notif: NotificationBoot):
         logger.error('boot notification received')
-        self.stop()
+        self.fail('The FOC-Stim has restarted, so the signal has stopped.')
 
     def handle_notification_device_volume(self, notif: NotificationDeviceVolume):
         if self.teleplot:
@@ -580,6 +636,14 @@ class FOCStimProtoDevice(QObject, OutputDevice):
 
     def handle_notification_debug_string(self, notif: NotificationDebugString):
         logger.warning(notif.message)
+        if self.debug_messages or describe_emergency([notif.message]):
+            # The output is off already, and the device does not listen anymore. Only wait for the explanation.
+            self.debug_messages.append(notif.message)
+            self.update_timer.stop()
+            self.emergency_timer.start()
+
+    def emergency_stop(self):
+        self.fail(NO_ANSWER)    # replaced by the explanation
 
     def handle_notification_debug_as5311(self, notif: NotificationDebugAS5311):
         if self.teleplot:

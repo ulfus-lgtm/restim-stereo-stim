@@ -6,10 +6,10 @@ from dataclasses import asdict
 from enum import Enum
 
 from PySide6 import QtGui
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtHttpServer import QHttpServerRequest
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QSizePolicy, QFrame, QStyleFactory, QVBoxLayout, QHBoxLayout, QLCDNumber
+    QMessageBox, QApplication, QMainWindow, QWidget, QSizePolicy, QFrame, QStyleFactory, QVBoxLayout, QHBoxLayout, QLCDNumber
 )
 import logging
 
@@ -644,6 +644,7 @@ class Window(QMainWindow, Ui_MainWindow):
                 self.output_device = output_device
                 self._set_playstate(PlayState.PLAYING)
                 self.output_device.disconnected.connect(self.signal_stop)
+                self.output_device.failed.connect(self.show_device_error)
 
                 output_device.new_as5311_sensor_data.connect(self.websocket_server.transmit_as5311_data)
                 output_device.new_imu_sensor_data.connect(self.websocket_server.transmit_imu_data)
@@ -653,6 +654,8 @@ class Window(QMainWindow, Ui_MainWindow):
                 output_device.new_device_volume_data.connect(self.update_device_volume)
                 output_device.new_utilization_data.connect(self.foc_device_stats.update_utilization)
                 output_device.new_resistance_data.connect(self.foc_device_stats.update_resistance)
+            else:
+                self.show_device_error(output_device.error)
 
 
         elif device.device_type == DeviceType.NEOSTIM_THREE_PHASE:
@@ -664,6 +667,12 @@ class Window(QMainWindow, Ui_MainWindow):
                 self._set_playstate(PlayState.PLAYING)
         else:
             raise RuntimeError("Unknown device type")
+
+    def show_device_error(self, message: str):
+        """Doesn't wait until the message is closed, because the caller is still busy with the device"""
+        box = QMessageBox(QMessageBox.Icon.Warning, 'FOC-Stim', message, QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     def signal_stop(self, new_playstate: PlayState = PlayState.STOPPED):
         if self.output_device is not None:
