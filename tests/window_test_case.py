@@ -40,9 +40,10 @@ class WindowTestCase(unittest.TestCase):
                   settings.serial_enabled, settings.rest_enabled, settings.buttplug_wsdm_enabled):
             s.set(False)
         for s in (settings.stereo_pairs_file, settings.stereo_pairs_swap,
-                  settings.stereo_pairs_balance, settings.stereo_pairs_alternate):
+                  settings.stereo_pairs_balance, settings.stereo_pairs_alternate,
+                  settings.soft_file_smoothing, settings.soft_transition_smoothing):
             s.set(s.default_value)
-        settings.signal_smooth.set(False)       # test_smooth.py tests the other version
+        settings.signal_version.set('previous')     # test_smooth.py tests the other versions
         if os.path.exists('presets.json'):
             os.remove('presets.json')
         configure(DeviceType.FOCSTIM_THREE_PHASE)

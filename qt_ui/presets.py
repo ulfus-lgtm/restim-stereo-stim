@@ -19,7 +19,8 @@ from qt_ui.patterns.fourphase.stereo_pairs import PATTERN_NAME
 from stim_math.stereo_envelope import StereoEnvelope
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from stim_math.limits import WaveformAmpltiudeFOC
-from stim_math.pulse import smooth_pulse_settings
+from stim_math.pulse import convert_pulse_settings
+from stim_math.signal_version import SignalVersion
 
 logger = logging.getLogger('restim.presets')
 
@@ -36,8 +37,8 @@ DEVICE_NAMES = {
 # Which settings to store, for each tab in the main window.
 # A tab must implement save_settings() and load_settings() to be listed here.
 TAB_SETTINGS = {
-    # for both versions of the signal, so a preset can be used with either of them
-    'tab_pulse_settings': [*settings.PULSE_SETTINGS, *settings.PULSE_SETTINGS_SMOOTH],
+    # for all versions of the signal, so a preset can be used with any of them
+    'tab_pulse_settings': [setting for group in settings.PULSE_SETTINGS.values() for setting in group],
     'tab_carrier': [
         settings.mk312_carrier,
     ],
@@ -87,6 +88,8 @@ TAB_SETTINGS = {
         settings.stereo_pairs_balance,
         settings.stereo_pairs_alternate,
         settings.stereo_pairs_alternate_frequency,
+        settings.soft_file_smoothing,
+        settings.soft_transition_smoothing,
     ],
     'tab_fourphase': [
         settings.fourphase_calibration_a,
@@ -97,7 +100,8 @@ TAB_SETTINGS = {
     ],
 }
 
-
+# Not in older presets. Loading those does not change these settings.
+NEW_SETTINGS = (settings.soft_file_smoothing, settings.soft_transition_smoothing)
 
 # Before files could be played in three-phase mode, this option did the same with a four-phase device.
 OLD_SHARED_ELECTRODE = 'stereo_pairs/shared'
@@ -164,17 +168,20 @@ def _upgrade(preset: Preset) -> Preset:
             preset.values.pop(setting.key, None)
         for setting in TAB_SETTINGS['tab_threephase']:
             preset.values[setting.key] = setting.default_value
-    if not any(setting.key in preset.values for setting in settings.PULSE_SETTINGS_SMOOTH):
-        _add_smooth_pulse_settings(preset)
+    for version, group in settings.PULSE_SETTINGS.items():
+        if not any(setting.key in preset.values for setting in group):
+            _convert_pulse_settings(preset, version)
     return preset
 
 
-def _add_smooth_pulse_settings(preset: Preset):
+def _convert_pulse_settings(preset: Preset, version: SignalVersion):
+    """Calculate the pulse settings of a version from those of the previous version"""
     try:
-        values = smooth_pulse_settings(*(_to_type(preset.values[s.key], float) for s in settings.PULSE_SETTINGS))
+        previous = [_to_type(preset.values[s.key], float) for s in settings.PULSE_SETTINGS[SignalVersion.PREVIOUS]]
     except (KeyError, TypeError, ValueError):
         return      # reported when the preset is loaded
-    preset.values.update({s.key: value for s, value in zip(settings.PULSE_SETTINGS_SMOOTH, values)})
+    values = convert_pulse_settings(version, *previous)
+    preset.values.update({s.key: value for s, value in zip(settings.PULSE_SETTINGS[version], values)})
 
 
 class PresetStore:
@@ -423,7 +430,8 @@ def set_up_for_file(window, envelope: StereoEnvelope, name: str) -> tuple[list[P
                         settings.threephase_calibration_center):
             values[setting] = setting.default_value
     preset.values.update({setting.key: value for setting, value in values.items()})
-    _add_smooth_pulse_settings(preset)
+    for version in SignalVersion:
+        _convert_pulse_settings(preset, version)
 
     notes = apply(window, preset)
     preset = capture(window, name)      # with the values that the controls accepted
@@ -453,6 +461,8 @@ def apply(window, preset: Preset, restore_current_limit=True) -> list[str]:
         tab.save_settings()     # anything missing in the preset keeps its current value
         wanted = {}
         for setting in tab_settings:
+            if setting.key not in preset.values and setting in NEW_SETTINGS:
+                continue
             if setting.key not in preset.values:
                 notes.append(f'{setting.key} is not in the preset')
                 continue

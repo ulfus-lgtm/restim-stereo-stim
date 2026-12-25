@@ -79,6 +79,20 @@ class StereoEnvelope:
         return StereoEnvelope(np.clip(smooth(self.left), 0, 1), np.clip(smooth(self.right), 0, 1),
                               self.rate, self.carrier_left, self.carrier_right, phase)
 
+    def window(self, position: float, sigma: float) -> tuple:
+        """
+        The points around a position in seconds, to calculate a weighted average with a Gaussian window.
+        :return: weights, left, right, phase
+        """
+        center = position * self.rate
+        sigma = max(sigma * self.rate, 0.5)     # at least a mix of the nearest points
+        n = int(np.ceil(3 * sigma))
+        index = np.arange(int(np.floor(center)) - n, int(np.floor(center)) + n + 2)
+        weights = np.exp(-.5 * ((index - center) / sigma) ** 2)
+        index %= len(self.left)
+        phase = np.pi / 2 if self.phase is None else self.phase[index]
+        return weights / np.sum(weights), self.left[index], self.right[index], phase
+
     def beat_range(self) -> tuple[float, float] | None:
         """How often per second the channels go in and out of phase (slowest, fastest)"""
         n = round(self.rate)

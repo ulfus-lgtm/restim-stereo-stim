@@ -14,6 +14,7 @@ from PySide6.QtNetwork import QAbstractSocket
 from PySide6.QtNetwork import QTcpSocket
 
 import qt_ui.settings
+from device.focstim.connection import Connection, OutputFade
 from device.focstim.proto_api import FOCStimProtoAPI
 from device.focstim.notifications_pb2 import (NotificationBoot, NotificationDeviceVolume, NotificationCurrents, \
     NotificationOutputResistance, NotificationSkinResistance, NotificationSystemStats, NotificationSignalStats, NotificationBattery, \
@@ -25,7 +26,7 @@ from stim_math.audio_gen.base_classes import RemoteGenerationAlgorithm
 
 from device.focstim.focstim_rpc_pb2 import Response
 from device.focstim.messages_pb2 import ResponseCapabilitiesGet, ResponseFirmwareVersion
-from device.focstim.constants_pb2 import OutputMode
+from device.focstim.constants_pb2 import AxisType, OutputMode
 from stim_math.sensors.as5311 import AS5311Data
 
 from stim_math.sensors.imu import IMUData
@@ -49,6 +50,7 @@ GLIDE_MARGIN = 4        # ms
 GLIDE_MIN = 20          # ms
 GLIDE_MAX = 100         # ms, after updates were skipped
 REFRESH_SECONDS = 1     # repeat values that did not change
+JITTER_FACTOR = 0.5     # glide longer if some updates arrive later than others, if the algorithm wants that
 
 LSM6DSOX_SAMPLERATE_HZ = 104
 LSM6DSOX_ACC_FULLSCALE = 4
@@ -63,6 +65,8 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         self.old_dict = {}      # the last value sent, for each axis
         self.sent_at = {}       # and when. Only used with gliding axes
         self.last_transmit = 0.0
+        self.connection = Connection()
+        self.output_fade = OutputFade(self.connection)
         self.teleplot = None
         self.notification_log = None
         self.dump_notifications = False
@@ -354,13 +358,21 @@ class FOCStimProtoDevice(QObject, OutputDevice):
         immediate_axes = self.algorithm.immediate_axes()
         gliding_axes = self.algorithm.gliding_axes()
         now = time.monotonic()
-        glide = int(np.clip((now - self.last_transmit) * 1000 + GLIDE_MARGIN, GLIDE_MIN, GLIDE_MAX))
+        glide = (now - self.last_transmit) * 1000 + GLIDE_MARGIN
+        if self.algorithm.adapt_to_connection():
+            glide += self.connection.jitter() * 1000 * JITTER_FACTOR
+        glide = int(np.clip(glide, GLIDE_MIN, GLIDE_MAX))
         self.last_transmit = now
+        gain = self.output_fade.gain(now)
+        if gain != 1:
+            new_dict[AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS] *= gain
+        update = self.connection.new_update()
         if gliding_axes:
             new_dict = self.values_to_send(new_dict, gliding_axes, now)
 
         transmit_time = time.time()
         def completed(_):
+            self.connection.message_answered(update, now, time.monotonic())
             elapsed = time.time() - transmit_time
             # self.teleplot.write_metrics(latency=elapsed)
             if elapsed > self.max_latency:
@@ -380,10 +392,22 @@ class FOCStimProtoDevice(QObject, OutputDevice):
                 fut.set_timeout(TIMEOUT_UPDATE)
                 fut.on_timeout.connect(self.generic_timeout)
                 fut.on_result.connect(completed)
+                self.connection.message_sent(update)
 
                 self.updates_sent += 1
 
+        self.output_fade.update_sent(update, gain)
         self.old_dict = {**self.old_dict, **new_dict}
+
+    def fade_out(self):
+        """The waveform can be changed when is_silent() returns True. Then call fade_in()."""
+        self.output_fade.fade_out(time.monotonic())
+
+    def is_silent(self) -> bool:
+        return self.output_fade.is_silent(time.monotonic())
+
+    def fade_in(self):
+        self.output_fade.fade_in(time.monotonic())
 
     def values_to_send(self, new_dict: dict, tolerance: dict, now: float) -> dict:
         """

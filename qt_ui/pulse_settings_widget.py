@@ -18,6 +18,7 @@ from matplotlib.figure import Figure
 import stim_math.limits
 import stim_math.pulse
 from stim_math.axis import create_constant_axis
+from stim_math.signal_version import SignalVersion
 
 from qt_ui import settings
 from qt_ui.axis_controller import AxisController, PercentAxisController
@@ -84,14 +85,15 @@ class MyStaticMplCanvas(MyMplCanvas):
 
 
 class PulseSettingsWidget(QtWidgets.QWidget):
-    """The smooth and the previous version of the signal each have their own pulse settings. One of them is shown."""
+    """Each version of the signal has its own pulse settings. This shows those of one version."""
     def __init__(self):
         QtWidgets.QWidget.__init__(self)
-        self.smooth = False
-        if not all(s.is_saved() for s in settings.PULSE_SETTINGS_SMOOTH):
-            values = stim_math.pulse.smooth_pulse_settings(*(s.get() for s in settings.PULSE_SETTINGS))
-            for setting, value in zip(settings.PULSE_SETTINGS_SMOOTH, values):
-                setting.set(float(value))
+        self.version = SignalVersion.PREVIOUS
+        previous = [s.get() for s in settings.PULSE_SETTINGS[SignalVersion.PREVIOUS]]
+        for version, group in settings.PULSE_SETTINGS.items():
+            if version != SignalVersion.PREVIOUS and not all(s.is_saved() for s in group):
+                for setting, value in zip(group, stim_math.pulse.convert_pulse_settings(version, *previous)):
+                    setting.set(float(value))
 
         self.axis_carrier_frequency = create_constant_axis(settings.pulse_carrier_frequency.get())
         self.axis_pulse_frequency = create_constant_axis(settings.pulse_frequency.get())
@@ -223,14 +225,14 @@ class PulseSettingsWidget(QtWidgets.QWidget):
         self.settings_changed()
 
     def active_settings(self) -> tuple:
-        return settings.PULSE_SETTINGS_SMOOTH if self.smooth else settings.PULSE_SETTINGS
+        return settings.PULSE_SETTINGS[self.version]
 
-    def set_smooth(self, smooth: bool, title: str):
-        """Show and use the settings of the other version. Both remember their settings."""
+    def set_version(self, version: SignalVersion, title: str):
+        """Show and use the settings of another version. Every version remembers its settings."""
         self.groupbox.setTitle(title)
-        if smooth != self.smooth:
+        if version != self.version:
             self.save_settings()
-            self.smooth = smooth
+            self.version = version
             self.load_settings()
 
     def save_settings(self):

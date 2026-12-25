@@ -1,6 +1,8 @@
 from PySide6.QtCore import QSettings
 import os
 
+from stim_math.signal_version import SignalVersion
+
 
 def get_settings_instance():
     cwd = os.getcwd()
@@ -30,6 +32,13 @@ class Setting:
             self.cache = value
 
 
+def selected_signal() -> SignalVersion:
+    try:
+        return SignalVersion(signal_version.get())
+    except ValueError:      # not selected yet
+        return SignalVersion.SMOOTH if signal_smooth.get() else SignalVersion.PREVIOUS
+
+
 class NonPersistentSetting:
     def __init__(self, default_value):
         self.value = default_value
@@ -52,10 +61,23 @@ pulse_smooth_frequency = Setting('pulse_smooth/frequency', 200, float)
 pulse_smooth_width = Setting('pulse_smooth/width', 5, float)
 pulse_smooth_interval_random = Setting('pulse_smooth/interval_random', 10, float)
 pulse_smooth_rise_time = Setting('pulse_smooth/rise_time', 10, float)
-PULSE_SETTINGS = (pulse_carrier_frequency, pulse_frequency, pulse_width, pulse_interval_random, pulse_rise_time)
-PULSE_SETTINGS_SMOOTH = (pulse_smooth_carrier_frequency, pulse_smooth_frequency, pulse_smooth_width,
-                         pulse_smooth_interval_random, pulse_smooth_rise_time)
-signal_smooth = Setting('signal/smooth', True, bool)
+pulse_soft_carrier_frequency = Setting('pulse_soft/carrier_frequency', 900, float)
+pulse_soft_frequency = Setting('pulse_soft/frequency', 200, float)
+pulse_soft_width = Setting('pulse_soft/width', 5, float)
+pulse_soft_interval_random = Setting('pulse_soft/interval_random', 0, float)
+pulse_soft_rise_time = Setting('pulse_soft/rise_time', 10, float)
+PULSE_SETTINGS = {
+    SignalVersion.PREVIOUS: (pulse_carrier_frequency, pulse_frequency, pulse_width, pulse_interval_random,
+                             pulse_rise_time),
+    SignalVersion.SMOOTH: (pulse_smooth_carrier_frequency, pulse_smooth_frequency, pulse_smooth_width,
+                           pulse_smooth_interval_random, pulse_smooth_rise_time),
+    SignalVersion.SOFT: (pulse_soft_carrier_frequency, pulse_soft_frequency, pulse_soft_width,
+                         pulse_soft_interval_random, pulse_soft_rise_time),
+}
+signal_version = Setting('signal/version', '', str)         # see selected_signal()
+signal_smooth = Setting('signal/smooth', True, bool)        # replaced by signal_version
+soft_file_smoothing = Setting('signal_soft/file_smoothing', 40.0, float)                # ms
+soft_transition_smoothing = Setting('signal_soft/transition_smoothing', 30.0, float)    # ms
 pulse_polarity = NonPersistentSetting('random')
 pulse_device_emulation_mode = NonPersistentSetting('continuous (best)')
 pulse_phase_offset_increment = NonPersistentSetting(0.0)

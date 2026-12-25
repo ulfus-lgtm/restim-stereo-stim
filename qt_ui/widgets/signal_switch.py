@@ -1,13 +1,24 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QLabel, QPushButton, QVBoxLayout, QWidget
 
-NAMES = {True: 'Smooth', False: 'Previous'}
+from stim_math.signal_version import SignalVersion
+
+NAMES = {
+    SignalVersion.SOFT: 'Soft',
+    SignalVersion.SMOOTH: 'Smooth',
+    SignalVersion.PREVIOUS: 'Previous',
+}
+DESCRIPTIONS = {
+    SignalVersion.SOFT: 'Audio files are played with soft changes. Set how soft on the File page.',
+    SignalVersion.SMOOTH: 'Audio files are played with gradual changes.',
+    SignalVersion.PREVIOUS: 'Audio files are played like before the other versions were added.',
+}
 
 
 class SignalSwitch(QWidget):
-    """Compare the smooth version of the signal with the previous version, also while it is running."""
+    """Compare the versions of the signal, also while it is running."""
 
-    selected = Signal(bool)     # True: smooth
+    selected = Signal(object)       # SignalVersion
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -17,16 +28,15 @@ class SignalSwitch(QWidget):
         layout.addWidget(QLabel('Signal', alignment=Qt.AlignmentFlag.AlignCenter))
         self.group = QButtonGroup(self)
         self.buttons = {}
-        for smooth, tooltip in ((True, 'Audio files are played with gradual changes.'),
-                                (False, 'Audio files are played like before the smooth version was added.')):
-            button = QPushButton(text=NAMES[smooth], checkable=True)
-            button.setToolTip(f'{tooltip}\nBoth versions have their own pulse settings.\n'
+        for version, name in NAMES.items():
+            button = QPushButton(text=name, checkable=True)
+            button.setToolTip(f'{DESCRIPTIONS[version]}\nEvery version has its own pulse settings.\n'
                               'You can switch while the signal is running: it fades out and in.\n'
-                              'One version can feel stronger than the other at the same volume.')
+                              'One version can feel stronger than another at the same volume.')
             self.group.addButton(button)
-            self.buttons[smooth] = button
+            self.buttons[version] = button
             layout.addWidget(button)
-            button.clicked.connect(lambda _=False, smooth=smooth: self.selected.emit(smooth))
+            button.clicked.connect(lambda _=False, version=version: self.selected.emit(version))
 
-    def show_selected(self, smooth: bool):
-        self.buttons[smooth].setChecked(True)
+    def show_selected(self, version: SignalVersion):
+        self.buttons[version].setChecked(True)

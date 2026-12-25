@@ -12,6 +12,7 @@ from stim_math.threephase import ud_lr_to_intensity_ratio
 import stim_math.burst_gap
 from device.focstim.constants_pb2 import AxisType
 from stim_math import limits
+from stim_math.signal_version import SignalVersion
 
 
 class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
@@ -33,7 +34,7 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
 
     def immediate_axes(self) -> set:
         stereo_pairs = self.params.active_stereo_pairs()
-        if stereo_pairs and not stereo_pairs.smooth:
+        if stereo_pairs and stereo_pairs.version == SignalVersion.PREVIOUS:
             return {
                 AxisType.AXIS_POSITION_ALPHA,
                 AxisType.AXIS_POSITION_BETA,
@@ -43,13 +44,17 @@ class FOCStimThreephaseAlgorithm(RemoteGenerationAlgorithm):
 
     def gliding_axes(self) -> dict:
         stereo_pairs = self.params.active_stereo_pairs()
-        if stereo_pairs and stereo_pairs.smooth:
+        if stereo_pairs and stereo_pairs.version != SignalVersion.PREVIOUS:
             return {
                 AxisType.AXIS_POSITION_ALPHA: 0.002,
                 AxisType.AXIS_POSITION_BETA: 0.002,
                 AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS: 0.0001,
             }
         return {}
+
+    def adapt_to_connection(self) -> bool:
+        stereo_pairs = self.params.active_stereo_pairs()
+        return stereo_pairs is not None and stereo_pairs.version == SignalVersion.SOFT
 
     def parameter_dict(self) -> dict:
         t = time.time()

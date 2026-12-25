@@ -14,6 +14,7 @@ from qt_ui import settings
 from qt_ui.device_wizard.enums import DeviceConfiguration, DeviceType, WaveformType
 from qt_ui.file_dialog import FileDialog
 from stim_math import stereo_file
+from stim_math.signal_version import SignalVersion
 from stim_math.stereo_envelope import StereoEnvelope, StereoEnvelopeError
 from stim_math.stereo_pairs import StereoPairs
 
@@ -153,6 +154,13 @@ class FilePage(QWidget):
         self.alternate_frequency = QDoubleSpinBox(minimum=0.1, maximum=10, singleStep=0.5, decimals=1)
         self.alternate_frequency.setKeyboardTracking(False)
 
+        self.file_smoothing_slider, self.file_smoothing = self.create_smoothing_control(
+            'How long a sudden change in the file takes.\nHigher values flatten fast rhythms: '
+            'at 40 ms, 60% of a rhythm of 10 per second is left.')
+        self.transition_smoothing_slider, self.transition_smoothing = self.create_smoothing_control(
+            'How long any other change takes, for example of the balance, or when alternating.\n'
+            'Changes in the file are delayed and smoothed by this too.')
+
         self.level_left = QProgressBar(maximum=100, textVisible=False)
         self.level_right = QProgressBar(maximum=100, textVisible=False)
 
@@ -183,6 +191,10 @@ class FilePage(QWidget):
         layout.addRow('balance', row(self.balance_slider, self.balance, self.balance_reset))
         layout.addRow('', row(self.alternate, self.alternate_frequency))
         layout.addRow('level', row(QLabel('left'), self.level_left, QLabel('right'), self.level_right))
+        layout = group('Soft signal')
+        self.soft_group = layout.parentWidget()
+        layout.addRow('smooth the file', row(self.file_smoothing_slider, self.file_smoothing))
+        layout.addRow('smooth transitions', row(self.transition_smoothing_slider, self.transition_smoothing))
         self.layout().addStretch()
 
         self.button_open.clicked.connect(self.choose_file)
@@ -196,6 +208,9 @@ class FilePage(QWidget):
         self.alternate.toggled.connect(self.controls_changed)
         self.alternate_frequency.valueChanged.connect(self.controls_changed)
 
+        for control in (self.file_smoothing, self.transition_smoothing):
+            control.valueChanged.connect(self.controls_changed)
+
         self.level_timer = QTimer(self)
         self.level_timer.setInterval(50)
         self.level_timer.timeout.connect(self.refresh_levels)
@@ -204,6 +219,21 @@ class FilePage(QWidget):
         self.load_settings()
         self.load_last_file()
         self.refresh_mode()
+
+    @staticmethod
+    def create_smoothing_control(tooltip: str) -> tuple[QSlider, QSpinBox]:
+        slider = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=200)
+        spinbox = QSpinBox(minimum=0, maximum=200, suffix=' ms')
+        spinbox.setKeyboardTracking(False)
+        for control in (slider, spinbox):
+            control.setToolTip(tooltip)
+        slider.valueChanged.connect(spinbox.setValue)
+        spinbox.valueChanged.connect(slider.setValue)
+        return slider, spinbox
+
+    def set_version(self, version: SignalVersion):
+        self.stereo_pairs.version = version
+        self.soft_group.setEnabled(version == SignalVersion.SOFT)
 
     def refresh_mode(self):
         """Show the active device"""
@@ -221,6 +251,8 @@ class FilePage(QWidget):
         self.stereo_pairs.balance = self.balance.value() / 100
         self.stereo_pairs.alternate = self.alternate.isChecked()
         self.stereo_pairs.alternate_frequency = self.alternate_frequency.value()
+        self.stereo_pairs.file_smoothing = self.file_smoothing.value() / 1000
+        self.stereo_pairs.transition_smoothing = self.transition_smoothing.value() / 1000
 
     def open_file(self, path: str):
         """Used when the user selects a file. An empty path closes the file."""
@@ -331,6 +363,8 @@ class FilePage(QWidget):
         self.balance.setValue(round(settings.stereo_pairs_balance.get()))
         self.alternate.setChecked(settings.stereo_pairs_alternate.get())
         self.alternate_frequency.setValue(settings.stereo_pairs_alternate_frequency.get())
+        self.file_smoothing.setValue(round(settings.soft_file_smoothing.get()))
+        self.transition_smoothing.setValue(round(settings.soft_transition_smoothing.get()))
         self.controls_changed()
 
     def load_last_file(self):
@@ -341,4 +375,6 @@ class FilePage(QWidget):
         settings.stereo_pairs_balance.set(float(self.balance.value()))
         settings.stereo_pairs_alternate.set(self.alternate.isChecked())
         settings.stereo_pairs_alternate_frequency.set(self.alternate_frequency.value())
+        settings.soft_file_smoothing.set(float(self.file_smoothing.value()))
+        settings.soft_transition_smoothing.set(float(self.transition_smoothing.value()))
         settings.stereo_pairs_file.set(self.path)

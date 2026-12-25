@@ -9,6 +9,7 @@ from stim_math.axis import AbstractMediaSync
 import stim_math.burst_gap
 from device.focstim.constants_pb2 import AxisType
 from stim_math import limits
+from stim_math.signal_version import SignalVersion
 from stim_math.pulse_frequency_calibration import PulseFrequencyCalibration
 from stim_math.tau_calibration import TauCalibration
 
@@ -33,7 +34,7 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
 
     def immediate_axes(self) -> set:
         stereo_pairs = self.params.active_stereo_pairs()
-        if stereo_pairs and not stereo_pairs.smooth:
+        if stereo_pairs and stereo_pairs.version == SignalVersion.PREVIOUS:
             return {
                 AxisType.AXIS_ELECTRODE_1_POWER,
                 AxisType.AXIS_ELECTRODE_2_POWER,
@@ -45,7 +46,7 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
 
     def gliding_axes(self) -> dict:
         stereo_pairs = self.params.active_stereo_pairs()
-        if stereo_pairs and stereo_pairs.smooth:
+        if stereo_pairs and stereo_pairs.version != SignalVersion.PREVIOUS:
             return {
                 AxisType.AXIS_ELECTRODE_1_POWER: 0.002,
                 AxisType.AXIS_ELECTRODE_2_POWER: 0.002,
@@ -54,6 +55,10 @@ class FOCStimFourphaseAlgorithm(RemoteGenerationAlgorithm):
                 AxisType.AXIS_WAVEFORM_AMPLITUDE_AMPS: 0.0001,
             }
         return {}
+
+    def adapt_to_connection(self) -> bool:
+        stereo_pairs = self.params.active_stereo_pairs()
+        return stereo_pairs is not None and stereo_pairs.version == SignalVersion.SOFT
 
     def parameter_dict(self) -> dict:
         def remap(value, min_value, max_value):

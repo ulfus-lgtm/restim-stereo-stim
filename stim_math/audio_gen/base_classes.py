@@ -67,3 +67,9 @@ class RemoteGenerationAlgorithm(ABC):
         that is worth sending. If there are any, the device glides from each update to the next.
         """
         return {}
+
+    def adapt_to_connection(self) -> bool:
+        """
+        Glide longer if the updates arrive irregularly, like with Wi-Fi. Only useful with gliding axes.
+        """
+        return False
